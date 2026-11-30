@@ -1,7 +1,9 @@
 import type { V2TurnStartParams__AdditionalContextEntry } from "effect-codex-app-server/schema";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 
+import type { CloudComputeTarget } from "@t3tools/provider-core/server/mcpSession";
 import {
+  formatCloudComputeInstructions,
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_SECTIONS,
@@ -13,6 +15,7 @@ export const CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES = 4_000;
 export interface T3CodeToolAvailability {
   readonly browser: boolean;
   readonly device: boolean;
+  readonly computeTargets?: ReadonlyArray<CloudComputeTarget>;
 }
 
 const normalizeAvailability = (
@@ -42,7 +45,9 @@ export function buildCodexAdditionalContext(
   runtime: CodexRuntimeInfo,
   toolsAvailable: boolean | T3CodeToolAvailability = true,
 ): Record<string, V2TurnStartParams__AdditionalContextEntry> {
-  const tools = toolInstructions(toolsAvailable);
+  const normalized = normalizeAvailability(toolsAvailable);
+  const tools = toolInstructions(normalized);
+  const cloudCompute = formatCloudComputeInstructions(normalized.computeTargets);
   // Split values to fit per-entry caps; number keys because Codex emits them in key order.
   return {
     ...Object.fromEntries(
@@ -56,5 +61,8 @@ export function buildCodexAdditionalContext(
       value: buildRuntimeInstructions({ harness: "Codex", ...runtime }),
     },
     ...(tools ? { t3_code_tools: { kind: "application", value: tools } } : {}),
+    ...(cloudCompute
+      ? { t3_code_cloud_compute: { kind: "application", value: cloudCompute } }
+      : {}),
   };
 }

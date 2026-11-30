@@ -623,6 +623,11 @@ export const OrchestratorMcpEnvironmentLink = Schema.Struct({
   access: AuthMcpClientAccess,
   expiresAt: IsoDateTime,
   lastError: Schema.NullOr(Schema.String),
+  /**
+   * The user's own machine with a strong CPU/GPU, for heavy work from this cloud server:
+   * `delegate_task` there with `isolation: "worktree"` syncs files there and changes back.
+   */
+  compute: Schema.optional(Schema.Literal(true)),
 });
 export type OrchestratorMcpEnvironmentLink = typeof OrchestratorMcpEnvironmentLink.Type;
 

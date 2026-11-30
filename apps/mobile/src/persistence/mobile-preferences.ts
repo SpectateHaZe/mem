@@ -130,6 +130,8 @@ export interface Preferences {
   readonly threadListFilters?: ThreadListFilters;
   readonly pullRequestListFilters?: PullRequestListPreferences;
   readonly workspaceSelections?: WorkspaceSelections;
+  /** Cloud mode: the paired VDS that serves as this device's default home environment. */
+  readonly cloudEnvironmentId?: string | null;
 }
 
 export class MobilePreferencesLoadError extends Schema.TaggedError<MobilePreferencesLoadError>()(
@@ -211,6 +213,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListFilters?: ThreadListFilters;
     pullRequestListFilters?: PullRequestListPreferences;
     workspaceSelections?: WorkspaceSelections;
+    cloudEnvironmentId?: string | null;
   } = {};
 
   if (Array.isArray(parsed.hiddenNavigationTabs)) {
@@ -358,6 +361,14 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (isThreadListFilters(parsed.threadListFilters)) {
     preferences.threadListFilters = parsed.threadListFilters;
+  }
+  if (parsed.cloudEnvironmentId === null) {
+    preferences.cloudEnvironmentId = null;
+  } else if (
+    typeof parsed.cloudEnvironmentId === "string" &&
+    parsed.cloudEnvironmentId.trim().length > 0
+  ) {
+    preferences.cloudEnvironmentId = parsed.cloudEnvironmentId.trim();
   }
   if (isPullRequestListPreferences(parsed.pullRequestListFilters)) {
     preferences.pullRequestListFilters = parsed.pullRequestListFilters;

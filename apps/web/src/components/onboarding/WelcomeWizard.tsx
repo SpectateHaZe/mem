@@ -81,6 +81,8 @@ import {
 import { terminalEnvironment } from "../../state/terminal";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { connectPairing } from "../../connection/onboarding";
+import { setCloudEnvironmentId } from "../../state/cloudMode";
+import { CloudHostSshSetup } from "../settings/CloudHostSshSetup";
 import { getProviderSummary } from "../settings/providerStatus";
 import { providerClients } from "../settings/providerDriverMeta";
 import { ChatGptWelcomeCoordinator } from "../settings/ChatGptWelcomeCoordinator";
@@ -274,8 +276,10 @@ export function WelcomeWizard({
                   return next;
                 })
               }
-              onContinue={() =>
-                startSetup(resolveOnboardingSetup(environments, selectedIds).environmentIds)
+              onContinue={(overrideIds) =>
+                startSetup(
+                  resolveOnboardingSetup(environments, overrideIds ?? selectedIds).environmentIds,
+                )
               }
               onPaired={(environmentId) => {
                 setSelection(new Set([...selectedIds, environmentId]));
@@ -314,18 +318,30 @@ function ConnectionStep({
   readonly selectedIds: ReadonlySet<EnvironmentId>;
   readonly onSelectionChange: (ids: ReadonlySet<EnvironmentId>) => void;
   readonly onToggleEnvironment: (environmentId: EnvironmentId, checked: boolean) => void;
-  readonly onContinue: () => void;
+  readonly onContinue: (overrideIds?: ReadonlySet<EnvironmentId>) => void;
   readonly onPaired: (environmentId: EnvironmentId) => void;
 }) {
   const { environments } = useEnvironments();
+  const primaryEnvironment = usePrimaryEnvironment();
   const telemetryOff = managedTelemetryOffMessage(usePrimaryManagedPolicy());
   const cloudEnabled = hasCloudPublicConfig();
   const directEnvironments = environments.filter(
     (environment) => !cloudEnabled || !isOnboardingRelayEnvironment(environment),
   );
+  const [runMode, setRunMode] = useState<"local" | "cloud">("local");
+  const [cloudVdsId, setCloudVdsId] = useState<EnvironmentId | null>(null);
+  const [cloudMethod, setCloudMethod] = useState<"ssh" | "pair">("ssh");
   const [pairingOpen, setPairingOpen] = useState(expandPairingInitially);
   const [isPairing, setIsPairing] = useState(false);
-  const { ready, skippedIds } = resolveOnboardingSetup(environments, selectedIds);
+  const remoteCandidates = environments.filter(
+    (environment) => environment.environmentId !== primaryEnvironment?.environmentId,
+  );
+  const resolvedCloudVdsId = cloudVdsId ?? remoteCandidates[0]?.environmentId ?? null;
+  const effectiveSelectedIds =
+    runMode === "cloud" && resolvedCloudVdsId !== null
+      ? new Set<EnvironmentId>([resolvedCloudVdsId])
+      : selectedIds;
+  const { ready, skippedIds } = resolveOnboardingSetup(environments, effectiveSelectedIds);
   const skippedLabels = environments
     .filter((environment) => skippedIds.includes(environment.environmentId))
     .map((environment) => environment.label);
@@ -340,15 +356,150 @@ function ConnectionStep({
       continueRef.current?.focus();
     }
   }, [ready]);
+
+  const handleContinue = () => {
+    if (runMode === "cloud" && resolvedCloudVdsId !== null) {
+      const next = new Set<EnvironmentId>([resolvedCloudVdsId]);
+      onSelectionChange(next);
+      void setCloudEnvironmentId(resolvedCloudVdsId).catch(() => undefined);
+      onContinue(next);
+      return;
+    }
+    void setCloudEnvironmentId(null).catch(() => undefined);
+    onContinue();
+  };
+
   return (
     <>
       <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-        Connect your computers
+        How do you want to run Mem?
       </h1>
       <p className="mt-2.5 text-sm leading-relaxed text-muted-foreground">
-        Choose one or more computers. We’ll set up agents and projects on each.
+        Choose Local to run everything on this machine, or Cloud to keep your threads and projects
+        on your VDS while offloading heavy CPU/GPU tasks here. You can switch anytime in Settings.
       </p>
-      {directEnvironments.length > 0 ? (
+      <div className="mt-4 grid gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Run mode">
+        <button
+          type="button"
+          role="radio"
+          aria-checked={runMode === "local"}
+          className={cn(
+            "flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-3 text-left transition-colors",
+            runMode === "local"
+              ? "border-primary bg-primary/5"
+              : "border-border bg-background hover:bg-muted/30",
+          )}
+          onClick={() => setRunMode("local")}
+        >
+          <MonitorIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-medium text-foreground">Local</span>
+            <span className="mt-0.5 block text-xs text-muted-foreground">
+              Default. Runs on this computer; threads and files stay here.
+            </span>
+          </span>
+        </button>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={runMode === "cloud"}
+          className={cn(
+            "flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-3 text-left transition-colors",
+            runMode === "cloud"
+              ? "border-primary bg-primary/5"
+              : "border-border bg-background hover:bg-muted/30",
+          )}
+          onClick={() => setRunMode("cloud")}
+        >
+          <CloudIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1">
+            <span className="block text-sm font-medium text-foreground">Cloud (VDS)</span>
+            <span className="mt-0.5 block text-xs text-muted-foreground">
+              Your VDS stores threads across devices; heavy tasks offload locally.
+            </span>
+          </span>
+        </button>
+      </div>
+      {runMode === "cloud" ? (
+        <div className="mt-4 space-y-3 rounded-lg border border-border bg-background p-3.5">
+          {remoteCandidates.length > 0 ? (
+            <div className="space-y-1.5">
+              <p className="text-xs font-medium text-foreground">Select your VDS</p>
+              {remoteCandidates.map((environment) => {
+                const picked = environment.environmentId === resolvedCloudVdsId;
+                return (
+                  <button
+                    key={environment.environmentId}
+                    type="button"
+                    className={cn(
+                      "flex w-full cursor-pointer items-center justify-between gap-3 rounded-md border px-3 py-2 text-left",
+                      picked
+                        ? "border-primary bg-primary/5"
+                        : "border-border/80 bg-background hover:bg-muted/30",
+                    )}
+                    onClick={() => {
+                      setCloudVdsId(environment.environmentId);
+                      onSelectionChange(new Set([environment.environmentId]));
+                    }}
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium text-foreground">
+                        {environment.label}
+                      </span>
+                      {environment.displayUrl ? (
+                        <span className="block truncate text-xs text-muted-foreground">
+                          {environment.displayUrl}
+                        </span>
+                      ) : null}
+                    </span>
+                    {picked ? <CheckIcon className="size-4 shrink-0 text-primary" /> : null}
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              size="xs"
+              variant={cloudMethod === "ssh" ? "secondary" : "ghost"}
+              onClick={() => setCloudMethod("ssh")}
+            >
+              Set up / update VDS over SSH
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant={cloudMethod === "pair" ? "secondary" : "ghost"}
+              onClick={() => setCloudMethod("pair")}
+            >
+              Sign in with pairing link
+            </Button>
+          </div>
+          {cloudMethod === "ssh" ? (
+            <CloudHostSshSetup
+              onPaired={(environmentId) => {
+                setCloudVdsId(environmentId);
+                onPaired(environmentId);
+                onSelectionChange(new Set([environmentId]));
+                requestAnimationFrame(() => continueRef.current?.focus());
+              }}
+            />
+          ) : (
+            <PairingForm
+              isPairing={isPairing}
+              setIsPairing={setIsPairing}
+              onPaired={(environmentId) => {
+                setCloudVdsId(environmentId);
+                onPaired(environmentId);
+                onSelectionChange(new Set([environmentId]));
+                requestAnimationFrame(() => continueRef.current?.focus());
+              }}
+            />
+          )}
+        </div>
+      ) : null}
+      {runMode === "local" && directEnvironments.length > 0 ? (
         <fieldset className="mt-5 space-y-2">
           <legend className="sr-only">Computers to set up</legend>
           {directEnvironments.map((environment) => (
@@ -392,49 +543,51 @@ function ConnectionStep({
           ))}
         </fieldset>
       ) : null}
-      <div className="mt-4 space-y-2">
-        {cloudEnabled ? (
-          <ConnectAccountOption
-            autoSelectedComputers={autoSelectedComputers}
-            disabled={isPairing}
-            selectedIds={selectedIds}
-            onToggleEnvironment={onToggleEnvironment}
-          />
-        ) : null}
-        <div className="rounded-lg border border-border bg-background">
-          <Collapsible open={pairingOpen} onOpenChange={setPairingOpen}>
-            <CollapsibleTrigger
+      {runMode === "local" ? (
+        <div className="mt-4 space-y-2">
+          {cloudEnabled ? (
+            <ConnectAccountOption
+              autoSelectedComputers={autoSelectedComputers}
               disabled={isPairing}
-              render={
-                <Button
-                  variant="ghost"
-                  size="sm-multiline"
-                  className="min-h-14 w-full justify-start"
+              selectedIds={selectedIds}
+              onToggleEnvironment={onToggleEnvironment}
+            />
+          ) : null}
+          <div className="rounded-lg border border-border bg-background">
+            <Collapsible open={pairingOpen} onOpenChange={setPairingOpen}>
+              <CollapsibleTrigger
+                disabled={isPairing}
+                render={
+                  <Button
+                    variant="ghost"
+                    size="sm-multiline"
+                    className="min-h-14 w-full justify-start"
+                  />
+                }
+              >
+                <LinkIcon className="size-4 text-muted-foreground" />
+                <span className="flex-1 text-left">Add a computer</span>
+                <ChevronRightIcon
+                  className={cn("size-4 text-muted-foreground", pairingOpen && "rotate-90")}
                 />
-              }
-            >
-              <LinkIcon className="size-4 text-muted-foreground" />
-              <span className="flex-1 text-left">Add a computer</span>
-              <ChevronRightIcon
-                className={cn("size-4 text-muted-foreground", pairingOpen && "rotate-90")}
-              />
-            </CollapsibleTrigger>
-            <CollapsiblePanel>
-              <div className="px-3 pb-3">
-                <PairingForm
-                  isPairing={isPairing}
-                  setIsPairing={setIsPairing}
-                  onPaired={(environmentId) => {
-                    setPairingOpen(false);
-                    onPaired(environmentId);
-                    requestAnimationFrame(() => continueRef.current?.focus());
-                  }}
-                />
-              </div>
-            </CollapsiblePanel>
-          </Collapsible>
+              </CollapsibleTrigger>
+              <CollapsiblePanel>
+                <div className="px-3 pb-3">
+                  <PairingForm
+                    isPairing={isPairing}
+                    setIsPairing={setIsPairing}
+                    onPaired={(environmentId) => {
+                      setPairingOpen(false);
+                      onPaired(environmentId);
+                      requestAnimationFrame(() => continueRef.current?.focus());
+                    }}
+                  />
+                </div>
+              </CollapsiblePanel>
+            </Collapsible>
+          </div>
         </div>
-      </div>
+      ) : null}
       {skippedLabels.length > 0 ? (
         <p className="mt-4 text-xs text-muted-foreground">
           Not connected, so setup skips {skippedLabels.join(", ")}. You can set{" "}
@@ -461,7 +614,7 @@ function ConnectionStep({
           ref={continueRef}
           autoFocus={!expandPairingInitially}
           disabled={!ready || isPairing}
-          onClick={onContinue}
+          onClick={handleContinue}
         >
           Continue
           <ArrowRightIcon className="size-3.5" />

@@ -1,6 +1,8 @@
+import { EnvironmentId } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  formatCloudComputeInstructions,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
@@ -81,5 +83,17 @@ describe("T3 device instructions", () => {
       "Again.",
     );
     assert.notInclude(t3AcpPromptWithInstructions({ prompt: "Hi.", state }), "## Mem devices");
+  });
+
+  it("includes cloud compute offload instructions only when compute targets are configured", () => {
+    const targets = [{ environmentId: EnvironmentId.make("env-pc"), label: "spec" }] as const;
+    assert.equal(formatCloudComputeInstructions([]), "");
+    assert.equal(formatCloudComputeInstructions(undefined), "");
+    const text = formatCloudComputeInstructions(targets);
+    assert.include(text, "## Cloud compute offload");
+    assert.include(text, "spec (`env-pc`)");
+    assert.include(text, 'isolation: "worktree"');
+    assert.include(t3OrchestrationSystemPrompt(true, false, targets), "## Cloud compute offload");
+    assert.notInclude(t3OrchestrationSystemPrompt(true, false, []), "## Cloud compute offload");
   });
 });

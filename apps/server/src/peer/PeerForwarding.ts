@@ -8,6 +8,10 @@ import {
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadWaitInput,
   OrchestratorMcpThreadWaitResult,
+  PeerWorkspaceSyncDiffInput,
+  PeerWorkspaceSyncDiffResult,
+  PeerWorkspaceSyncImportInput,
+  PeerWorkspaceSyncImportResult,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -15,6 +19,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Tool from "effect/ai/Tool";
 
@@ -22,8 +27,13 @@ import { assertNotLinked } from "../mcp/linkOrigin.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { readCaller, unavailable } from "../mcp/threadAccess.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
+import {
+  PEER_WORKSPACE_SYNC_DIFF_PATH,
+  PEER_WORKSPACE_SYNC_IMPORT_PATH,
+} from "./PeerWorkspaceSyncHttp.ts";
 
 /**
  * A peer's `/mcp` holds a wait open for its whole timeout without sending
@@ -33,6 +43,8 @@ import * as PeerMcpClient from "./PeerMcpClient.ts";
 export const FORWARDED_WAIT_CHUNK_MS = 50_000;
 const DEFAULT_WAIT_TIMEOUT_MS = 10 * 60 * 1_000;
 const MAX_WAIT_TIMEOUT_MS = 60 * 60 * 1_000;
+const encodeSyncImportInput = Schema.encodeUnknownEffect(PeerWorkspaceSyncImportInput);
+const encodeSyncDiffInput = Schema.encodeUnknownEffect(PeerWorkspaceSyncDiffInput);
 
 type Scope = McpInvocationContext.McpInvocationScope;
 
@@ -77,6 +89,18 @@ export class PeerForwarding extends Context.Service<
     readonly links: (
       scope: Scope,
     ) => Effect.Effect<OrchestratorMcpEnvironmentLinksResult, OrchestratorMcpFailure>;
+    /** Sends a workspace snapshot bundle to a linked environment. */
+    readonly importWorkspaceSnapshot: (
+      scope: Scope,
+      environmentId: EnvironmentId,
+      input: PeerWorkspaceSyncImportInput,
+    ) => Effect.Effect<PeerWorkspaceSyncImportResult, OrchestratorMcpFailure>;
+    /** Fetches the binary patch of changes in a remote thread's workspace since `base`. */
+    readonly diffWorkspaceSince: (
+      scope: Scope,
+      environmentId: EnvironmentId,
+      input: PeerWorkspaceSyncDiffInput,
+    ) => Effect.Effect<PeerWorkspaceSyncDiffResult, OrchestratorMcpFailure>;
   }
 >()("t3/peer/PeerForwarding") {}
 
@@ -96,6 +120,7 @@ const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;
   const crypto = yield* Digest.Digest;
   const threads = yield* ThreadManagement.ThreadManagementService;
+  const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
 
   /**
    * The caller's own limits, which travel with every forwarded call: the peer sees only the
@@ -248,6 +273,12 @@ const make = Effect.gen(function* () {
             new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
         ),
       );
+      const computeIds = Option.isSome(serverSettings)
+        ? yield* serverSettings.value.getSettings.pipe(
+            Effect.map((settings) => new Set(settings.computeEnvironmentIds)),
+            Effect.orElseSucceed(() => new Set<string>()),
+          )
+        : new Set<string>();
       return {
         environmentId: scope.environmentId,
         links: listed.map((link) => ({
@@ -257,11 +288,41 @@ const make = Effect.gen(function* () {
           access: link.access,
           expiresAt: DateTime.formatIso(link.expiresAt),
           lastError: link.lastError,
+          ...(computeIds.has(link.environmentId) ? { compute: true as const } : {}),
         })),
         notListed: NOT_LISTED,
       };
     },
   );
+
+  const importWorkspaceSnapshot: PeerForwarding["Service"]["importWorkspaceSnapshot"] = Effect.fn(
+    "PeerForwarding.importWorkspaceSnapshot",
+  )(function* (scope, environmentId, input) {
+    const limits = yield* callerLimits(scope);
+    yield* requireEnabled;
+    const encoded = yield* encodeSyncImportInput(input).pipe(Effect.mapError(unavailable));
+    return yield* peers.postJson({
+      environmentId,
+      path: PEER_WORKSPACE_SYNC_IMPORT_PATH,
+      body: encoded,
+      limits,
+      success: PeerWorkspaceSyncImportResult,
+    });
+  });
+
+  const diffWorkspaceSince: PeerForwarding["Service"]["diffWorkspaceSince"] = Effect.fn(
+    "PeerForwarding.diffWorkspaceSince",
+  )(function* (scope, environmentId, input) {
+    const limits = yield* callerLimits(scope);
+    const encoded = yield* encodeSyncDiffInput(input).pipe(Effect.mapError(unavailable));
+    return yield* peers.postJson({
+      environmentId,
+      path: PEER_WORKSPACE_SYNC_DIFF_PATH,
+      body: encoded,
+      limits,
+      success: PeerWorkspaceSyncDiffResult,
+    });
+  });
 
   return PeerForwarding.of({
     call,
@@ -269,6 +330,8 @@ const make = Effect.gen(function* () {
     interruptThread,
     waitForThread,
     links: listLinks,
+    importWorkspaceSnapshot,
+    diffWorkspaceSince,
   });
 });
 

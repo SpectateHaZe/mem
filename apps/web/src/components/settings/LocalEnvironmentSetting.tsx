@@ -1,6 +1,7 @@
 import { useState } from "react";
 
 import { isLocalEnvironmentDisabled } from "../../localEnvironment";
+import { useIsCloudMode } from "~/state/cloudMode";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -19,6 +20,7 @@ import { searchableSetting } from "./settingsSearch";
 // Toggling relaunches desktop; the switch reflects startup state.
 export function LocalEnvironmentSetting() {
   const setEnabled = window.desktopBridge?.setLocalEnvironmentEnabled;
+  const isCloudMode = useIsCloudMode();
   const [enabled] = useState(() => !isLocalEnvironmentDisabled());
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [isUpdating, setIsUpdating] = useState(false);
@@ -42,7 +44,9 @@ export function LocalEnvironmentSetting() {
         {...searchableSetting("local-environment")}
         description={
           enabled
-            ? "Run agents on this computer. Turn off to use Mem only with remote environments."
+            ? isCloudMode
+              ? "Running on this computer to handle heavy CPU/GPU tasks offloaded from your Cloud VDS."
+              : "Run agents on this computer. Turn off to use Mem only with remote environments."
             : "Turned off. Agents only run in remote environments."
         }
         control={

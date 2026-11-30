@@ -352,7 +352,11 @@ const makeLaptop = Effect.gen(function* () {
         ),
         Effect.provideService(McpSchema.McpServerClient, mcpClient),
       );
-  return { links: Context.get(linking, PeerLinks.PeerLinks), call };
+  return {
+    links: Context.get(linking, PeerLinks.PeerLinks),
+    settings: Context.get(linking, ServerSettings.ServerSettingsService),
+    call,
+  };
 });
 
 const failureOf = (result: McpSchema.CallToolResult) => {
@@ -376,6 +380,13 @@ it.effect("an agent here works on a linked environment's threads within its own 
         links: [
           { environmentId: box.environmentId, label: "Box", status: "reachable", access: "auto" },
         ],
+      });
+
+      yield* a.settings.updateSettings({ computeEnvironmentIds: [box.environmentId] });
+      const listedCompute = yield* a.call("thread:laptop-full", "t3_environment_links", {});
+      expect(listedCompute.structuredContent).toMatchObject({
+        environmentId: laptop.environmentId,
+        links: [{ environmentId: box.environmentId, compute: true }],
       });
 
       const threads = yield* a.call("thread:laptop-full", "t3_thread_list", {

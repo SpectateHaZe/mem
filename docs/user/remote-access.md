@@ -236,6 +236,23 @@ again on its next connect.
 For Antigravity's Google callback on a remote host, see
 [remote sign-in](./providers-antigravity.md#sign-in-from-a-remote-device).
 
+## Cloud mode
+
+Cloud mode keeps your threads, projects, and files on one always-on server, such as a VDS, so
+every device sees the same work. Choose **Cloud** in the first-launch setup or in **Settings →
+Environments → Run mode**. Pick a saved server, paste its pairing link, or enter its SSH host:
+Mem checks the server over SSH, can install or update Mem there, and signs you in. New
+projects and threads then go to that server. Choose **Local** in the same place to go back;
+threads already on the server stay there.
+
+To run heavy work (builds, ML, video encoding, large test suites) on your own computer, choose
+**Enable this computer for heavy compute** under **Local compute offload** in Run mode. Agents on the server then hand that work to your
+computer: Mem copies the thread's files there, including uncommitted ones, runs the task in a
+fresh worktree, and applies its changes back to the server's checkout when it ends. If the
+server's files changed meanwhile and the changes conflict, the task result says which files
+have conflict markers. Your computer must stay on and reachable from the server, for example
+over Tailscale.
+
 ## Browser on a remote environment
 
 Browser tabs belong to the environment, so you and your agents see the same

@@ -537,6 +537,37 @@ it.effect("requires access management to answer a link request", () =>
   ),
 );
 
+it.effect("requires access management to inspect or provision a cloud host over SSH", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const registry = yield* setup;
+      registry.set(sessions(env), AsyncResult.success(grant(true)));
+      const inspect = createCommandPermissions(runtime, WS_METHODS.cloudHostInspect);
+      const provision = createCommandPermissions(runtime, WS_METHODS.cloudHostProvision);
+      expect(registry.get(inspect.permissionAtom(env))).toBe(false);
+      expect(registry.get(provision.permissionAtom(env))).toBe(false);
+      expect((yield* inspect.authorize(registry, env).pipe(Effect.flip)).requiredPermission).toBe(
+        AuthAccessWriteScope,
+      );
+      expect((yield* provision.authorize(registry, env).pipe(Effect.flip)).requiredPermission).toBe(
+        AuthAccessWriteScope,
+      );
+      registry.set(
+        sessions(env),
+        AsyncResult.success({
+          ...grant(false),
+          scopes: [AuthAccessWriteScope],
+          permissions: [AuthAccessWriteScope],
+        }),
+      );
+      expect(registry.get(inspect.permissionAtom(env))).toBe(true);
+      expect(registry.get(provision.permissionAtom(env))).toBe(true);
+      yield* inspect.authorize(registry, env);
+      yield* provision.authorize(registry, env);
+    }),
+  ),
+);
+
 it.effect("honors exact empty permissions and preserves legacy parent grants", () =>
   Effect.scoped(
     Effect.gen(function* () {

@@ -2284,6 +2284,9 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
           mcpServers: Record<string, McpServerConfig> | undefined,
           hasDeviceTools: boolean,
           delivered: { readonly orchestration: boolean; readonly device: boolean },
+          computeTargets?: ReadonlyArray<
+            import("@t3tools/provider-core/server/mcpSession").CloudComputeTarget
+          >,
         ) {
           const rawText = turnInput.message.text;
           if (rawText.trim() === "/compress" && turnInput.message.attachments.length === 0) {
@@ -2315,6 +2318,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             }),
             hasT3Mcp: mcpServers !== undefined,
             hasDeviceTools,
+            ...(computeTargets === undefined ? {} : { computeTargets }),
             orchestrationDelivered: delivered.orchestration,
             deviceInstructionsDelivered: delivered.device,
           });
@@ -2395,6 +2399,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
               mcpServers,
               hasDeviceTools,
               delivered,
+              mcpSession?.computeTargets,
             );
             const compacted = message === "/compress";
             const pendingUpdates: Array<InteractionUpdate> = [];

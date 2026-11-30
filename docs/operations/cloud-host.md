@@ -84,3 +84,16 @@ start on the server:
 Any run still marked running in the copy gets a restart continuation on first boot. Do the final
 copy before signing provider CLIs in on the server, so those continuations fail instead of
 re-running work the old machine already did.
+
+## Cloud mode and local compute offload
+
+Clients can choose **Cloud** at first launch or in **Settings → Environments → Run mode** to make
+this server their default home across desktop, web, and mobile. Connecting or updating from a
+client over SSH uses the layout above (`/opt/mem/src`, `/home/mem/.mem`, `mem.service`, port
+`3773`) and mints a one-time pairing link mapped to the Tailscale HTTPS origin.
+
+To offload heavy CPU/GPU tasks (builds, ML, video encoding, heavy test suites) back to a local
+workstation while keeping threads and files on the VDS, link that machine from the VDS and mark it
+as a **Compute worker** (`computeEnvironmentIds` in server settings). Delegated worktree tasks
+automatically snapshot uncommitted and untracked files to the compute machine via
+`/api/peer/workspace-sync/*` and apply the resulting binary diff back on completion.
