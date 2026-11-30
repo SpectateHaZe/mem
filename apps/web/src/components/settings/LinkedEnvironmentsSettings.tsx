@@ -18,6 +18,7 @@ import { PlusIcon } from "lucide-react";
 import { useId, useRef, useState } from "react";
 
 import { requestConfirmDialog } from "~/confirmDialog";
+import { useEnvironment } from "~/state/environments";
 import { mintPairingCodeOn } from "~/state/peerPairingCode";
 import { peerLinkEnvironment, useLinkableMachines } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
@@ -25,6 +26,7 @@ import { useEnvironmentScope, usePreparedConnection } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { accessConfig } from "../auth/ConnectAgentSurface";
 import { ConnectionStatusDot } from "../ConnectionStatusDot";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -97,6 +99,10 @@ function LinkedEnvironmentRow({
   readonly link: PeerLinkSummary;
 }) {
   const nowMinute = useNowMinute();
+  const hostEnvironment = useEnvironment(environmentId);
+  const isComputeWorker =
+    hostEnvironment?.serverConfig?.settings.computeEnvironmentIds.includes(link.environmentId) ===
+    true;
   const health = peerLinkHealth(link, DateTime.makeUnsafe(nowMinute));
   const unlink = useAtomCommand(peerLinkEnvironment.unlink, { label: "unlink environment" });
   const canUnlink = useAtomValue(peerLinkEnvironment.unlink.permissionAtom(environmentId));
@@ -143,6 +149,11 @@ function LinkedEnvironmentRow({
               pingClassName={null}
             />
             <h3 className="text-sm font-medium text-foreground">{link.label}</h3>
+            {isComputeWorker ? (
+              <Badge variant="success" size="sm">
+                Compute
+              </Badge>
+            ) : null}
           </div>
           <p className="text-xs text-muted-foreground">
             {accessConfig[link.access].label} · {status}

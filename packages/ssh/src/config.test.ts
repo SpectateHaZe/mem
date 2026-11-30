@@ -262,6 +262,24 @@ describe("ssh config", () => {
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
+  it.effect("strips a leading UTF-8 BOM from ssh config files", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const homeDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-bom-" });
+      const sshDir = path.join(homeDir, ".ssh");
+      yield* fs.makeDirectory(sshDir, { recursive: true });
+      yield* fs.writeFileString(
+        path.join(sshDir, "config"),
+        "\uFEFFHost vds\n  HostName 100.64.0.10\n  User root\n",
+      );
+      const hosts = yield* discoverSshHosts({ homeDir });
+      assert.deepEqual(hosts, [
+        { alias: "vds", hostname: "100.64.0.10", username: null, port: null, source: "ssh-config" },
+      ]);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
   it.effect("parses known_hosts entries without returning hashed hosts", () =>
     Effect.sync(() => {
       assert.deepEqual(

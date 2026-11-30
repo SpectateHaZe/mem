@@ -910,6 +910,11 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
    * one owed, so each reaches the thread there once however often it is sent.
    */
   stopCount: Schema.optional(NonNegativeInt),
+  /**
+   * The snapshot commit of this thread's files the task started from there, in a
+   * worktree. Its changes come back here when it ends.
+   */
+  syncBase: Schema.optional(TrimmedNonEmptyString),
 });
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
 

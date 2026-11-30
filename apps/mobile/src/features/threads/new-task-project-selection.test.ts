@@ -255,6 +255,22 @@ describe("newTaskDestination", () => {
     ).toEqual(picker);
   });
 
+  it("falls back to the Cloud home environment when configured", () => {
+    const projects = [makeProject("local", "local-env"), makeProject("vds-proj", "vds-env")];
+    expect(
+      newTaskDestination({
+        projects,
+        requestId: "request",
+        useLastProject: true,
+        currentProject: undefined,
+        lastProject: undefined,
+        cloudEnvironmentId: "vds-env",
+      }),
+    ).toEqual({
+      draft: { requestId: "request", environmentId: "vds-env", projectId: "vds-proj" },
+    });
+  });
+
   it("always opens the picker when the preference is off", () => {
     const only = makeProject("only");
     expect(

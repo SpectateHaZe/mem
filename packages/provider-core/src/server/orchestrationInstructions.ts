@@ -1,5 +1,7 @@
 import type { ProviderInteractionMode } from "@t3tools/contracts";
 
+import type { CloudComputeTarget } from "./mcpSession.ts";
+
 // Codex truncates entries over 4,000 bytes; keep each section self-contained and below that limit.
 export const T3_CODE_ORCHESTRATION_SECTIONS: ReadonlyArray<string> = [
   `## Mem orchestration
@@ -68,10 +70,38 @@ const T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS = `## Mem interaction mode: Plan
 
 Investigate with read-only actions and do not edit files or otherwise execute the implementation. Resolve discoverable facts before asking questions. When the requirements are decision complete, return a concrete implementation plan and do not start implementing it. Treat this mode as active until Mem supplies a different interaction-mode instruction.`;
 
+/** Cloud mode: instructs agents on a cloud VDS to offload heavy CPU/GPU tasks to local compute workers. */
+export function formatCloudComputeInstructions(
+  computeTargets?: ReadonlyArray<CloudComputeTarget>,
+): string {
+  if (!computeTargets || computeTargets.length === 0) return "";
+  const listed = computeTargets
+    .map((target) => `${target.label} (\`${target.environmentId}\`)`)
+    .join(", ");
+  return `## Cloud compute offload
+
+This server is a cloud host. Configured local compute machine(s): ${listed}.
+For heavy CPU or GPU work (builds, compilation, ML/AI training or inference, video/audio encoding, heavy test suites, container builds, or whenever the user asks to run locally), automatically call \`delegate_task\` targeting a compute machine's \`environmentId\` with \`isolation: "worktree"\`. Mem automatically syncs this thread's files (including uncommitted changes) to that machine and applies its changes back when the task finishes. Call \`t3_environment_links\` to check live reachability (\`compute: true\`).`;
+}
+
+const sameComputeTargets = (
+  left?: ReadonlyArray<CloudComputeTarget>,
+  right?: ReadonlyArray<CloudComputeTarget>,
+): boolean => {
+  const a = left ?? [];
+  const b = right ?? [];
+  if (a.length !== b.length) return false;
+  return a.every(
+    (entry, index) =>
+      entry.environmentId === b[index]?.environmentId && entry.label === b[index]?.label,
+  );
+};
+
 export interface T3AcpInstructionState {
   readonly interactionMode: ProviderInteractionMode;
   readonly hasT3Mcp: boolean;
   readonly hasDeviceTools: boolean;
+  readonly computeTargets?: ReadonlyArray<CloudComputeTarget>;
 }
 
 /** ACP lacks system/developer fields; inject context on first prompt and tool/mode changes. */
@@ -85,10 +115,12 @@ export function t3AcpPromptWithInstructions(input: {
   if (
     input.previousState?.interactionMode === input.state.interactionMode &&
     input.previousState.hasT3Mcp === input.state.hasT3Mcp &&
-    input.previousState.hasDeviceTools === input.state.hasDeviceTools
+    input.previousState.hasDeviceTools === input.state.hasDeviceTools &&
+    sameComputeTargets(input.previousState.computeTargets, input.state.computeTargets)
   ) {
     return input.prompt;
   }
+  const cloudCompute = formatCloudComputeInstructions(input.state.computeTargets);
   const instructions = [
     input.state.interactionMode === "plan"
       ? T3_CODE_ACP_PLAN_MODE_INSTRUCTIONS
@@ -97,6 +129,7 @@ export function t3AcpPromptWithInstructions(input: {
       ? [
           T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim(),
           ...(input.state.hasDeviceTools ? [T3_CODE_DEVICE_TOOL_INSTRUCTIONS] : []),
+          ...(cloudCompute ? [cloudCompute] : []),
           T3_CODE_ORCHESTRATION_INSTRUCTIONS.trim(),
           T3_CODE_ACP_MCP_FALLBACK_INSTRUCTIONS,
         ]
@@ -105,10 +138,18 @@ export function t3AcpPromptWithInstructions(input: {
   return `<t3_code_instructions>\n${instructions.join("\n\n")}\n</t3_code_instructions>\n\n<user_request>\n${input.prompt}\n</user_request>`;
 }
 
-const orchestrationInstructions = (hasDeviceTools: boolean) =>
-  hasDeviceTools
-    ? `${T3_CODE_ORCHESTRATION_INSTRUCTIONS}\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS}\n`
-    : T3_CODE_ORCHESTRATION_INSTRUCTIONS;
+const orchestrationInstructions = (
+  hasDeviceTools: boolean,
+  computeTargets?: ReadonlyArray<CloudComputeTarget>,
+) => {
+  const cloudCompute = formatCloudComputeInstructions(computeTargets);
+  const parts = [
+    T3_CODE_ORCHESTRATION_INSTRUCTIONS,
+    ...(hasDeviceTools ? [`\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS}\n`] : []),
+    ...(cloudCompute ? [`\n${cloudCompute}\n`] : []),
+  ];
+  return parts.join("");
+};
 
 function prependT3OrchestrationInstructions(prompt: string, instructions: string): string {
   return `<t3_code_orchestration_instructions>${instructions.trim()}</t3_code_orchestration_instructions>\n\n<user_request>\n${prompt}\n</user_request>`;
@@ -119,6 +160,7 @@ export function t3OrchestrationPrompt(input: {
   readonly prompt: string;
   readonly hasT3Mcp: boolean;
   readonly hasDeviceTools: boolean;
+  readonly computeTargets?: ReadonlyArray<CloudComputeTarget>;
   readonly orchestrationDelivered: boolean;
   readonly deviceInstructionsDelivered: boolean;
 }): string {
@@ -126,7 +168,7 @@ export function t3OrchestrationPrompt(input: {
   if (!input.orchestrationDelivered) {
     return prependT3OrchestrationInstructions(
       input.prompt,
-      orchestrationInstructions(input.hasDeviceTools),
+      orchestrationInstructions(input.hasDeviceTools, input.computeTargets),
     );
   }
   return input.hasDeviceTools && !input.deviceInstructionsDelivered
@@ -137,6 +179,7 @@ export function t3OrchestrationPrompt(input: {
 export function t3OrchestrationSystemPrompt(
   hasT3Mcp: boolean,
   hasDeviceTools: boolean,
+  computeTargets?: ReadonlyArray<CloudComputeTarget>,
 ): string | undefined {
-  return hasT3Mcp ? orchestrationInstructions(hasDeviceTools) : undefined;
+  return hasT3Mcp ? orchestrationInstructions(hasDeviceTools, computeTargets) : undefined;
 }

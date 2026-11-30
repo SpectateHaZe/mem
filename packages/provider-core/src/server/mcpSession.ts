@@ -1,5 +1,10 @@
 import type { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 
+export interface CloudComputeTarget {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+}
+
 export interface McpProviderSessionConfig {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -11,6 +16,8 @@ export interface McpProviderSessionConfig {
   readonly browserToolsAvailable: boolean;
   readonly capabilities?: ReadonlySet<string>;
   readonly agentDeviceEnvironment?: Readonly<Record<string, string>>;
+  /** Linked high-CPU/GPU compute workers configured on this cloud server. */
+  readonly computeTargets?: ReadonlyArray<CloudComputeTarget>;
 }
 
 export function withAgentDeviceEnvironment(

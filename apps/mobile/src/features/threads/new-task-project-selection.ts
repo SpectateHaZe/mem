@@ -153,6 +153,7 @@ export function newTaskDestination(options: {
   readonly useLastProject: boolean | undefined;
   readonly currentProject: ProjectRef | undefined;
   readonly lastProject: ProjectRef | undefined;
+  readonly cloudEnvironmentId?: string | null | undefined;
 }) {
   const find = (ref: ProjectRef | undefined) =>
     ref &&
@@ -161,10 +162,17 @@ export function newTaskDestination(options: {
     );
   // A remembered project that was archived since opens the picker; the current one still wins.
   const last = find(options.lastProject);
+  const current = find(options.currentProject);
+  const cloudFallback = options.cloudEnvironmentId
+    ? options.projects.find(
+        (project) =>
+          project.environmentId === options.cloudEnvironmentId && project.archivedAt == null,
+      )
+    : undefined;
   const project =
     options.useLastProject === false
-      ? undefined
-      : (find(options.currentProject) ?? (last?.archivedAt == null ? last : undefined));
+      ? cloudFallback
+      : (current ?? (last?.archivedAt == null ? last : undefined) ?? cloudFallback);
   return project
     ? {
         draft: {

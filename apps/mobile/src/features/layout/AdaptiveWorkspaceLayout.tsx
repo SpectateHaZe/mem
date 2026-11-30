@@ -654,6 +654,7 @@ function AdaptiveWorkspaceLayoutContent(
         useLastProject: saved?.useLastProjectForNewThreads,
         currentProject: environmentId && projectId ? { environmentId, projectId } : undefined,
         lastProject: saved?.lastThreadProject,
+        cloudEnvironmentId: saved?.cloudEnvironmentId,
       }),
     );
   };

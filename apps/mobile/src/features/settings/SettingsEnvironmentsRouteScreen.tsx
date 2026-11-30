@@ -9,6 +9,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SettingsScreen } from "./components/SettingsScreen";
 import { CloudEnvironmentRows } from "../connection/CloudEnvironmentRows";
+import { CloudHomeSection } from "../connection/CloudHomeSection";
+import { LinkedEnvironmentsSection } from "../connection/LinkedEnvironmentsSection";
 import { LocalEnvironmentList } from "../connection/LocalEnvironmentList";
 import { PullRequestRoutingSettings } from "../connection/PullRequestRoutingSettings";
 import { splitEnvironmentSections } from "../connection/environmentSections";
@@ -128,6 +130,7 @@ export function SettingsEnvironmentsRouteScreen() {
           ) : undefined
         }
       >
+        <CloudHomeSection />
         <LocalEnvironmentList
           environments={localEnvironments}
           expandedId={null}
@@ -152,6 +155,15 @@ export function SettingsEnvironmentsRouteScreen() {
               }
             : {})}
         />
+        {connectedEnvironments
+          .filter((environment) => environment.connectionState === "connected")
+          .map((environment) => (
+            <LinkedEnvironmentsSection
+              key={environment.environmentId}
+              environmentId={environment.environmentId}
+              environmentLabel={environment.environmentLabel}
+            />
+          ))}
         <PullRequestRoutingSettings />
       </ScrollView>
     </SettingsScreen>

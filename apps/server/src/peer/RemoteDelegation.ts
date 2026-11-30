@@ -40,6 +40,7 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import { forkParked } from "../serverActivation.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerLinks from "./PeerLinks.ts";
+import * as WorkspaceSync from "./WorkspaceSync.ts";
 
 /** How long one follow of a remote task waits on its thread there before checking again. */
 const FOLLOW_WAIT_MS = 10 * 60 * 1_000;
@@ -121,6 +122,7 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const projects = yield* ProjectService.ProjectService;
   const repositoryIdentities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+  const workspaceSync = yield* Effect.serviceOption(WorkspaceSync.WorkspaceSync);
   const random = yield* SecureRandom.SecureRandom;
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
     Effect.flatMap((environment) => environment.getEnvironmentId),
@@ -143,8 +145,9 @@ const make = Effect.gen(function* () {
     environmentId: EnvironmentId,
     parentProjectId: ProjectId,
     requested: ProjectId | undefined,
+    allowMissing = false,
   ) {
-    if (requested !== undefined) return requested;
+    if (requested !== undefined) return { projectId: requested, repositoryKey: undefined };
     const here = yield* projects.getById(parentProjectId).pipe(
       Effect.map(Option.getOrUndefined),
       Effect.orElseSucceed(() => undefined),
@@ -156,6 +159,7 @@ const make = Effect.gen(function* () {
         ? undefined
         : (yield* repositoryIdentities.resolve(here.workspaceRoot))?.canonicalKey;
     if (key === undefined) {
+      if (allowMissing) return { projectId: undefined, repositoryKey: undefined };
       return yield* new OrchestratorMcpFailure({
         code: "target_required",
         message: "Pass target.projectId: this thread's project has no repository to match there.",
@@ -174,7 +178,10 @@ const make = Effect.gen(function* () {
       );
       cursor = listed.nextCursor;
     }
-    if (matches.length === 1) return matches[0]!.id;
+    if (matches.length === 1) return { projectId: matches[0]!.id, repositoryKey: key };
+    if (matches.length === 0 && allowMissing) {
+      return { projectId: undefined, repositoryKey: key };
+    }
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
       message:
@@ -182,6 +189,110 @@ const make = Effect.gen(function* () {
           ? `No project there has this repository (${key}). Pass target.projectId; t3_project_list with this environmentId lists them. To bring the repository there, use t3_project_clone and then t3_project_create with this environmentId.`
           : `Several projects there have this repository: ${matches.map((project) => `${project.title} (${project.id})`).join(", ")}. Pass target.projectId.`,
     });
+  });
+
+  const resolveThreadCwd = Effect.fn("RemoteDelegation.resolveThreadCwd")(function* (thread: {
+    readonly projectId: ProjectId;
+    readonly worktreePath: string | null;
+  }) {
+    if (thread.worktreePath !== null) return thread.worktreePath;
+    const project = yield* projects.getById(thread.projectId).pipe(
+      Effect.map(Option.getOrUndefined),
+      Effect.orElseSucceed(() => undefined),
+    );
+    return project?.workspaceRoot;
+  });
+
+  const syncWorkspaceToRemote = Effect.fn("RemoteDelegation.syncWorkspaceToRemote")(function* (
+    scope: ThreadScope,
+    environmentId: EnvironmentId,
+    parentThread: { readonly projectId: ProjectId; readonly worktreePath: string | null },
+    matchedProjectId: ProjectId | undefined,
+    repositoryKey: string | undefined,
+  ) {
+    if (Option.isNone(workspaceSync)) {
+      return yield* new OrchestratorMcpFailure({
+        code: "orchestration_error",
+        message: "Workspace sync is unavailable on this server.",
+      });
+    }
+    const sync = workspaceSync.value;
+    const parentProject = yield* projects.getById(parentThread.projectId).pipe(
+      Effect.map(Option.getOrUndefined),
+      Effect.orElseSucceed(() => undefined),
+    );
+    const parentCwd = parentThread.worktreePath ?? parentProject?.workspaceRoot;
+    if (parentCwd === undefined) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "This thread has no workspace directory to sync to the remote machine.",
+      });
+    }
+
+    if (matchedProjectId === undefined) {
+      const fullSnapshot = yield* sync.exportSnapshot(parentCwd, { full: true });
+      const imported = yield* forwarding.importWorkspaceSnapshot(scope, environmentId, {
+        projectTitle: parentProject?.title ?? "Synced workspace",
+        ...(repositoryKey === undefined ? {} : { repositoryKey }),
+        commit: fullSnapshot.commit,
+        ref: fullSnapshot.ref,
+        bundle: fullSnapshot.bundle,
+      });
+      return { projectId: imported.projectId, syncBase: fullSnapshot.commit };
+    }
+
+    const incremental = yield* sync.exportSnapshot(parentCwd);
+    const firstImport = yield* forwarding.importWorkspaceSnapshot(scope, environmentId, {
+      projectId: matchedProjectId,
+      commit: incremental.commit,
+      ref: incremental.ref,
+      bundle: incremental.bundle,
+    });
+    if (firstImport.needsFullBundle !== true) {
+      return { projectId: firstImport.projectId, syncBase: incremental.commit };
+    }
+
+    const fullSnapshot = yield* sync.exportSnapshot(parentCwd, { full: true });
+    const secondImport = yield* forwarding.importWorkspaceSnapshot(scope, environmentId, {
+      projectId: matchedProjectId,
+      commit: fullSnapshot.commit,
+      ref: fullSnapshot.ref,
+      bundle: fullSnapshot.bundle,
+    });
+    return { projectId: secondImport.projectId, syncBase: fullSnapshot.commit };
+  });
+
+  const syncWorkspaceBack = Effect.fn("RemoteDelegation.syncWorkspaceBack")(function* (
+    scope: ThreadScope,
+    parentThread: { readonly projectId: ProjectId; readonly worktreePath: string | null },
+    remote: OrchestrationV2RemoteTaskChild,
+  ) {
+    if (remote.syncBase === undefined || Option.isNone(workspaceSync)) return undefined;
+    const parentCwd = yield* resolveThreadCwd(parentThread);
+    if (parentCwd === undefined) {
+      return `[Workspace sync skipped: local workspace directory for this thread was not found.]`;
+    }
+    return yield* Effect.gen(function* () {
+      const diff = yield* forwarding.diffWorkspaceSince(scope, remote.environmentId, {
+        threadId: remote.threadId,
+        base: remote.syncBase!,
+      });
+      if (diff.files.length === 0) {
+        return `[Workspace sync: no file changes from ${remote.label}.]`;
+      }
+      const applied = yield* workspaceSync.value.applyPatch(parentCwd, diff.patch);
+      const preview =
+        diff.files.length <= 6
+          ? diff.files.join(", ")
+          : `${diff.files.slice(0, 6).join(", ")} +${diff.files.length - 6} more`;
+      return applied.applied
+        ? `[Workspace sync: ${diff.files.length} file(s) synced back from ${remote.label} (${preview}). ${applied.detail}]`
+        : `[Workspace sync warning from ${remote.label}: ${applied.detail}]`;
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.succeed(`[Workspace sync failed from ${remote.label}: ${error.message}]`),
+      ),
+    );
   });
 
   const delegate: RemoteDelegation["Service"]["delegate"] = Effect.fn("RemoteDelegation.delegate")(
@@ -210,15 +321,7 @@ const make = Effect.gen(function* () {
       }
       const parentNodeId = parentRun.rootNodeId;
       const { target } = input;
-      // A worktree there would branch from a commit this checkout has and the
-      // other may not, so a remote task runs in that project's checkout.
-      if (input.isolation === "worktree") {
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message:
-            'A task in a linked environment runs in that project\'s checkout; isolation "worktree" is not supported there. Omit isolation, or use t3_thread_launch with environmentId and a worktree workspaceStrategy.',
-        });
-      }
+      const syncWorktree = input.isolation === "worktree";
       // The provider and model inherit as they do for a task here. Another
       // provider there has no model to inherit, so the caller names one.
       const inherited = parent.thread.modelSelection;
@@ -247,12 +350,24 @@ const make = Effect.gen(function* () {
         input.interactionMode === undefined || input.interactionMode === "inherit"
           ? undefined
           : yield* resolveInteractionMode(parent.thread.interactionMode, input.interactionMode);
-      const projectId = yield* resolveRemoteProject(
+      const resolvedProject = yield* resolveRemoteProject(
         scope,
         target.environmentId,
         parent.thread.projectId,
         target.projectId,
+        syncWorktree,
       );
+      const synced = syncWorktree
+        ? yield* syncWorkspaceToRemote(
+            scope,
+            target.environmentId,
+            parent.thread,
+            resolvedProject.projectId,
+            resolvedProject.repositoryKey,
+          )
+        : undefined;
+      const projectId = synced?.projectId ?? resolvedProject.projectId!;
+      const syncBase = synced?.syncBase;
       // One key for the launch there and the record here, so a retry finds both.
       // Both are scoped to the provider session, as every key a caller passes is:
       // the forwarder scopes the launch's, and the record's names it.
@@ -268,6 +383,15 @@ const make = Effect.gen(function* () {
           modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
           ...(runtimeMode === undefined ? {} : { runtimeMode }),
           ...(interactionMode === undefined ? {} : { interactionMode }),
+          ...(syncBase === undefined
+            ? {}
+            : {
+                workspaceStrategy: {
+                  type: "worktree" as const,
+                  baseRef: syncBase,
+                  startFromOrigin: false,
+                },
+              }),
           message: task,
           clientRequestId: `delegate:${scope.thread.threadId}:${key}`,
           // The thread there shows it is this thread's subagent, with a way back.
@@ -290,6 +414,7 @@ const make = Effect.gen(function* () {
         threadId: launched.threadId,
         label: link?.label ?? target.environmentId,
         ...(launched.runId === null ? {} : { runId: launched.runId }),
+        ...(syncBase === undefined ? {} : { syncBase }),
       };
       const recorded = yield* threads
         .dispatch({
@@ -629,11 +754,14 @@ const make = Effect.gen(function* () {
       status: waited.status,
     };
     const result = yield* lastReply(scope, remote, resultRun.runId, resultRun.status === "failed");
+    const syncNote = yield* syncWorkspaceBack(scope, thread, remote);
+    const finalResult =
+      syncNote === undefined ? (result ?? noReply) : `${result ?? noReply}\n\n${syncNote}`;
     yield* complete(
       parentThreadId,
       taskId,
       terminalStatus(resultRun.status),
-      result ?? noReply,
+      finalResult,
       "ran-out",
     );
     return yield* settled(parentThreadId, taskId);

@@ -71,6 +71,10 @@
       "types": "./src/linkRequest.ts",
       "default": "./src/linkRequest.ts"
     },
+    "./cloud-mode": {
+      "types": "./src/cloudMode.ts",
+      "default": "./src/cloudMode.ts"
+    },
     "./scheduled-task-webhook": {
       "types": "./src/scheduledTaskWebhook.ts",
       "default": "./src/scheduledTaskWebhook.ts"
@@ -230,6 +234,10 @@
     "./state/peerLinks": {
       "types": "./src/state/peerLinks.ts",
       "default": "./src/state/peerLinks.ts"
+    },
+    "./state/cloudHost": {
+      "types": "./src/state/cloudHost.ts",
+      "default": "./src/state/cloudHost.ts"
     },
     "./state/environmentHttpAuth": {
       "types": "./src/state/environmentHttpAuth.ts",

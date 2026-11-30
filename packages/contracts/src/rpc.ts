@@ -27,6 +27,14 @@ import {
   PeerLinkSummary,
 } from "./peerLink.ts";
 import {
+  CloudHostDiscoverSshResult,
+  CloudHostError,
+  CloudHostInspectInput,
+  CloudHostInspectResult,
+  CloudHostProvisionInput,
+  CloudHostProvisionResult,
+} from "./cloudHost.ts";
+import {
   ChatGptReconnectProfileInput,
   ChatGptReconnectProfile,
   ChatGptImportProfileInput,
@@ -572,6 +580,9 @@ export const WS_METHODS = {
   peerLinksLink: "peerLinks.link",
   peerLinksUnlink: "peerLinks.unlink",
   peerLinksAnswerRequest: "peerLinks.answerRequest",
+  cloudHostDiscoverSsh: "cloudHost.discoverSsh",
+  cloudHostInspect: "cloudHost.inspect",
+  cloudHostProvision: "cloudHost.provision",
   serverUpdateSettings: "server.updateSettings",
   serverDiscoverSourceControl: "server.discoverSourceControl",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
@@ -927,6 +938,24 @@ const WsPeerLinksUnlinkRpc = Rpc.make(WS_METHODS.peerLinksUnlink, {
 const WsPeerLinksAnswerRequestRpc = Rpc.make(WS_METHODS.peerLinksAnswerRequest, {
   payload: PeerLinkRequestAnswerInput,
   error: Schema.Union([PeerLinkRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsCloudHostDiscoverSshRpc = Rpc.make(WS_METHODS.cloudHostDiscoverSsh, {
+  payload: Schema.Struct({}),
+  success: CloudHostDiscoverSshResult,
+  error: Schema.Union([CloudHostError, EnvironmentAuthorizationError]),
+});
+
+const WsCloudHostInspectRpc = Rpc.make(WS_METHODS.cloudHostInspect, {
+  payload: CloudHostInspectInput,
+  success: CloudHostInspectResult,
+  error: Schema.Union([CloudHostError, EnvironmentAuthorizationError]),
+});
+
+const WsCloudHostProvisionRpc = Rpc.make(WS_METHODS.cloudHostProvision, {
+  payload: CloudHostProvisionInput,
+  success: CloudHostProvisionResult,
+  error: Schema.Union([CloudHostError, EnvironmentAuthorizationError]),
 });
 
 const WsServerUpdateSettingsRpc = Rpc.make(WS_METHODS.serverUpdateSettings, {
@@ -2375,6 +2404,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsPeerLinksLinkRpc,
   WsPeerLinksUnlinkRpc,
   WsPeerLinksAnswerRequestRpc,
+  WsCloudHostDiscoverSshRpc,
+  WsCloudHostInspectRpc,
+  WsCloudHostProvisionRpc,
   WsServerDiscoverSourceControlRpc,
   WsServerSearchAcpRegistryRpc,
   WsServerPrepareAcpRegistryAgentRpc,

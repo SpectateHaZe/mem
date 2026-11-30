@@ -132,6 +132,7 @@ import {
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "../state/environments";
+import { useHomeEnvironmentId } from "../state/cloudMode";
 import {
   useAnyEnvironmentHiding,
   useHiddenThreadKeys,
@@ -467,6 +468,7 @@ function OpenCommandPaletteDialog(props: {
   const { environments } = useEnvironments();
   const desktopLocalBootstraps = useDesktopLocalBootstraps();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const homeEnvironmentId = useHomeEnvironmentId();
   const availableSettingsSearchItems = useAvailableSettingsSearchItems();
   const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
     useHandleNewThread();
@@ -589,6 +591,11 @@ function OpenCommandPaletteDialog(props: {
       });
 
     options.sort((left, right) => {
+      const leftHome = left.environmentId === homeEnvironmentId;
+      const rightHome = right.environmentId === homeEnvironmentId;
+      if (leftHome !== rightHome) {
+        return leftHome ? -1 : 1;
+      }
       if (left.isPrimary !== right.isPrimary) {
         return left.isPrimary ? -1 : 1;
       }

@@ -43,6 +43,14 @@ export class PeerMcpClient extends Context.Service<
       readonly limits: PeerCallLimits;
       readonly success: S;
     }) => Effect.Effect<S["Type"], OrchestratorMcpFailure>;
+    /** POSTs JSON to an authenticated peer endpoint on the linked environment. */
+    readonly postJson: <S extends Schema.Decoder<unknown>>(input: {
+      readonly environmentId: EnvironmentId;
+      readonly path: string;
+      readonly body: unknown;
+      readonly limits: PeerCallLimits;
+      readonly success: S;
+    }) => Effect.Effect<S["Type"], OrchestratorMcpFailure>;
   }
 >()("t3/peer/PeerMcpClient") {}
 
@@ -272,7 +280,92 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  return PeerMcpClient.of({ call });
+  const postJson: PeerMcpClient["Service"]["postJson"] = Effect.fn("PeerMcpClient.postJson")(
+    function* (input) {
+      const resolved = yield* links
+        .resolve(input.environmentId)
+        .pipe(Effect.mapError(fromLinkError));
+      const limitHeader = {
+        [McpInvocationContext.MODE_LIMIT_HEADER]: `${input.limits.runtimeMode}/${input.limits.interactionMode}`,
+      };
+      const response = yield* httpClient.execute(
+        HttpClientRequest.post(`${resolved.url}${input.path}`).pipe(
+          HttpClientRequest.setHeaders({
+            accept: "application/json",
+            authorization: `Bearer ${resolved.token}`,
+            ...limitHeader,
+          }),
+          HttpClientRequest.bodyJsonUnsafe(input.body),
+        ),
+      );
+      if (response.status === 401) {
+        return yield* new OrchestratorMcpFailure({
+          code: "capability_denied",
+          message:
+            "The linked environment no longer accepts this link. It may have been revoked there; link it again.",
+        });
+      }
+      if (response.status === 403) {
+        const text = yield* response.text;
+        const refused = decodeFailure(text);
+        if (refused._tag === "Some") {
+          return Result.fail(
+            new OrchestratorMcpFailure({
+              code: refused.value.code,
+              message: refused.value.message,
+            }),
+          );
+        }
+        return yield* linkedEnvironmentsOffThere;
+      }
+      const text = yield* response.text;
+      if (response.status !== 200) {
+        const refused = decodeFailure(text);
+        return Result.fail(
+          refused._tag === "Some"
+            ? new OrchestratorMcpFailure({
+                code: refused.value.code,
+                message: refused.value.message,
+              })
+            : new OrchestratorMcpFailure({
+                code: "orchestration_error",
+                message: `The linked environment answered HTTP ${response.status}.`,
+              }),
+        );
+      }
+      const success = Schema.fromJsonString(input.success);
+      return yield* Schema.decodeEffect(success)(text).pipe(
+        Effect.map(Result.succeed),
+        Effect.mapError(
+          () =>
+            new OrchestratorMcpFailure({
+              code: "orchestration_error",
+              message:
+                "The linked environment's answer did not match this version. Update both environments.",
+            }),
+        ),
+      );
+    },
+    (effect, input) =>
+      effect.pipe(
+        Effect.tapError((error) =>
+          links.recordOutcome(input.environmentId, { error: error.message }),
+        ),
+        Effect.tap(() => links.recordOutcome(input.environmentId, { error: null })),
+        Effect.catchTags({
+          HttpClientError: () =>
+            Effect.fail(
+              new OrchestratorMcpFailure({
+                code: "orchestration_error",
+                message: "The linked environment stopped answering.",
+              }),
+            ),
+        }),
+        Effect.flatMap(Effect.fromResult),
+      ),
+  );
+
+  return PeerMcpClient.of({ call, postJson });
 });
 
 export const layer = Layer.effect(PeerMcpClient, make);

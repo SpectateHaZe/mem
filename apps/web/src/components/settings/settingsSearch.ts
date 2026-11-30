@@ -1432,6 +1432,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["machine glyph sidebar mac mini studio laptop desktop server cloud vm"],
   },
   {
+    id: "cloud-mode",
+    title: "Run mode (Local / Cloud)",
+    to: "/settings/connections",
+    searchTerms: ["cloud mode local vds home compute offload gpu cpu ssh tailscale switch back"],
+  },
+  {
     id: "local-environment",
     title: "Local environment",
     to: "/settings/connections",

@@ -182,7 +182,7 @@ const collectSshConfigAliasesFromFile = Effect.fnUntraced(function* (
   visited.add(resolvedPath);
 
   const directory = path.dirname(resolvedPath);
-  const raw = yield* fs.readFileString(resolvedPath);
+  const raw = (yield* fs.readFileString(resolvedPath)).replace(/^\uFEFF/u, "");
   let condition: HostCondition = ["*"];
 
   for (const line of raw.split(/\r?\n/u)) {
