@@ -1,4 +1,5 @@
 import type { EnvironmentId, PeerLinkSummary } from "@t3tools/contracts";
+import { isLoopbackHost } from "@t3tools/shared/preview";
 
 export interface CloudModeEnvironmentSummary {
   readonly environmentId: EnvironmentId;
@@ -123,4 +124,29 @@ export function toggleComputeEnvironmentId(
   if (enabled) next.add(environmentId);
   else next.delete(environmentId);
   return [...next];
+}
+
+export type ComputeAutoLinkStep =
+  | { readonly kind: "done" }
+  | { readonly kind: "link"; readonly urls: ReadonlyArray<string> }
+  | { readonly kind: "needs-address" };
+
+/**
+ * What Cloud mode still has to do to make this computer the VDS's compute worker. A machine
+ * already linked keeps the compute choice the user made for it.
+ */
+export function resolveComputeAutoLinkStep(input: {
+  readonly workerState: LocalComputeWorkerState;
+  readonly localUrls: ReadonlyArray<string>;
+}): ComputeAutoLinkStep {
+  if (input.workerState.kind !== "not-linked") return { kind: "done" };
+  // Loopback on the VDS is the VDS itself, never this computer.
+  const urls = input.localUrls.filter((url) => {
+    try {
+      return !isLoopbackHost(new URL(url).hostname);
+    } catch {
+      return false;
+    }
+  });
+  return urls.length > 0 ? { kind: "link", urls } : { kind: "needs-address" };
 }

@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   disambiguateEnvironmentLabel,
   isCloudModeActive,
+  resolveComputeAutoLinkStep,
   resolveHomeEnvironmentId,
   resolveLocalComputeWorkerState,
   toggleComputeEnvironmentId,
@@ -115,5 +116,27 @@ describe("cloudMode helpers", () => {
     ).toEqual({ kind: "linked-compute", link });
     expect(toggleComputeEnvironmentId([], LOCAL, true)).toEqual([LOCAL]);
     expect(toggleComputeEnvironmentId([LOCAL, MAC], LOCAL, false)).toEqual([MAC]);
+  });
+
+  it("auto-links only an unlinked computer, and only at an address the VDS can reach", () => {
+    const tailnet = "https://specs-macbook-air.tail.ts.net/";
+    expect(
+      resolveComputeAutoLinkStep({
+        workerState: { kind: "not-linked" },
+        localUrls: ["http://127.0.0.1:3773/", "http://localhost:3773", tailnet, "not a url"],
+      }),
+    ).toEqual({ kind: "link", urls: [tailnet] });
+    expect(
+      resolveComputeAutoLinkStep({
+        workerState: { kind: "not-linked" },
+        localUrls: ["http://127.0.0.1:3773/"],
+      }),
+    ).toEqual({ kind: "needs-address" });
+    expect(
+      resolveComputeAutoLinkStep({
+        workerState: { kind: "linked-not-compute", link: sampleLink(MAC) },
+        localUrls: [tailnet],
+      }),
+    ).toEqual({ kind: "done" });
   });
 });

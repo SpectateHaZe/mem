@@ -245,10 +245,13 @@ Mem checks the server over SSH, can install or update Mem there, and signs you i
 projects and threads then go to that server. Choose **Local** in the same place to go back;
 threads already on the server stay there.
 
-To run heavy work (builds, ML, video encoding, large test suites) on your own computer, choose
-**Enable this computer for heavy compute** under **Local compute offload** in Run mode. Agents on the server then hand that work to your
-computer: Mem copies the thread's files there, including uncommitted ones, runs the task in a
-fresh worktree, and applies its changes back to the server's checkout when it ends. If the
+In Cloud mode, the computer you use Mem on links itself to the server as its compute machine, so
+agents there can run heavy work (builds, ML, video encoding, large test suites) on it. The server
+must be able to reach it: if it can't yet, Mem offers to share this computer on your tailnet with
+Tailscale HTTPS, which restarts Mem once. A computer you later unlink stays unlinked. You can also
+link it by hand with **Enable this computer for heavy compute** under **Local compute offload** in
+Run mode. Agents on the server hand that work to your computer: Mem copies the thread's files
+there, including uncommitted ones, runs the task in a fresh worktree, and applies its changes back to the server's checkout when it ends. If the
 server's files changed meanwhile and the changes conflict, the task result says which files
 have conflict markers. Your computer must stay on and reachable from the server, for example
 over Tailscale.

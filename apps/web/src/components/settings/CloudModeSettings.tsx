@@ -4,7 +4,6 @@ import {
   resolveLocalComputeWorkerState,
   toggleComputeEnvironmentId,
 } from "@t3tools/client-runtime/cloud-mode";
-import { linkRequestFailureMessage } from "@t3tools/client-runtime/link-request";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -16,15 +15,14 @@ import {
   type EnvironmentId,
   type PeerLinkSummary,
 } from "@t3tools/contracts";
-import * as Result from "effect/Result";
 import { CheckIcon, CloudIcon, CpuIcon, LaptopIcon, LinkIcon, ServerIcon } from "lucide-react";
 import { useState } from "react";
 
 import { connectPairing } from "~/connection/onboarding";
+import { linkThisComputerAsCompute } from "~/state/cloudComputeLink";
 import { setCloudEnvironmentId, useCloudEnvironmentId, useIsCloudMode } from "~/state/cloudMode";
 import { useEnvironments, usePrimaryEnvironment } from "~/state/environments";
 import { peerLinkEnvironment, useLinkableMachines } from "~/state/peerLinks";
-import { mintPairingCodeOn } from "~/state/peerPairingCode";
 import { useEnvironmentQuery } from "~/state/query";
 import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
@@ -397,10 +395,6 @@ function CloudComputeWorkersPanel({
     label: "update cloud compute settings",
     reportFailure: false,
   });
-  const linkPeer = useAtomCommand(peerLinkEnvironment.link, {
-    label: "link local compute machine",
-    reportFailure: false,
-  });
 
   const [localAddressOverride, setLocalAddressOverride] = useState("");
   const [busy, setBusy] = useState(false);
@@ -445,74 +439,20 @@ function CloudComputeWorkersPanel({
 
   const linkThisMachineAsCompute = async () => {
     if (localEnvironmentId === null || busy) return;
-    const urls =
-      localAddressOverride.trim().length > 0
-        ? [localAddressOverride.trim(), ...discoveredLocalUrls]
-        : discoveredLocalUrls;
-    const [primaryUrl, ...alternateUrls] = urls;
-    if (!primaryUrl) {
-      setErrorMessage(
-        "Enter this computer's reachable HTTPS or Tailscale address so your VDS can connect back to it.",
-      );
-      return;
-    }
+    const override = localAddressOverride.trim();
     setBusy(true);
     setErrorMessage(null);
-
-    if (!localLinksEnabled && canWriteLocalSettings) {
-      await updateServerSettings({
-        environmentId: localEnvironmentId,
-        input: { patch: { linkedEnvironmentsEnabled: true } },
-      });
-    }
-    if (!cloudLinksEnabled && canWriteCloudSettings) {
-      await updateServerSettings({
-        environmentId: cloudEnvironmentId,
-        input: { patch: { linkedEnvironmentsEnabled: true } },
-      });
-    }
-
-    const minted = await mintPairingCodeOn(localEnvironmentId, "full-access");
-    if (Result.isFailure(minted)) {
-      setBusy(false);
-      setErrorMessage(linkRequestFailureMessage(minted.failure));
-      return;
-    }
-
-    const linked = await linkPeer({
-      environmentId: cloudEnvironmentId,
-      input: {
-        url: primaryUrl,
-        ...(alternateUrls.length > 0 ? { alternateUrls } : {}),
-        expectedEnvironmentId: localEnvironmentId,
-        ...(localLabel ? { expectedLabel: localLabel } : {}),
-        pairingCode: minted.success,
-        access: "full-access",
-      },
-    });
-    if (linked._tag !== "Success") {
-      setBusy(false);
-      if (!isAtomCommandInterrupted(linked)) {
-        const cause = squashAtomCommandFailure(linked);
-        setErrorMessage(
-          cause instanceof Error ? cause.message : "Could not link this computer to your VDS.",
-        );
-      }
-      return;
-    }
-
-    const nextIds = toggleComputeEnvironmentId(cloudComputeIds, localEnvironmentId, true);
-    const updated = await updateServerSettings({
-      environmentId: cloudEnvironmentId,
-      input: {
-        patch: {
-          linkedEnvironmentsEnabled: true,
-          computeEnvironmentIds: [...nextIds],
-        },
-      },
+    const result = await linkThisComputerAsCompute({
+      cloudEnvironmentId,
+      localEnvironmentId,
+      localLabel,
+      urls: override.length > 0 ? [override, ...discoveredLocalUrls] : discoveredLocalUrls,
+      cloudComputeIds,
+      enableLinksOnLocal: !localLinksEnabled && canWriteLocalSettings,
+      enableLinksOnCloud: !cloudLinksEnabled && canWriteCloudSettings,
     });
     setBusy(false);
-    if (updated._tag === "Success") {
+    if (result.ok) {
       toastManager.add(
         stackedThreadToast({
           type: "success",
@@ -520,11 +460,8 @@ function CloudComputeWorkersPanel({
           description: `Heavy CPU/GPU tasks on ${cloudLabel} will offload to ${localLabel ?? "this machine"} with automatic file sync.`,
         }),
       );
-    } else if (!isAtomCommandInterrupted(updated)) {
-      const cause = squashAtomCommandFailure(updated);
-      setErrorMessage(
-        cause instanceof Error ? cause.message : "Linked, but could not mark as compute worker.",
-      );
+    } else if (result.message !== null) {
+      setErrorMessage(result.message);
     }
   };
 
