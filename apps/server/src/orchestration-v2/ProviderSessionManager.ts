@@ -2,7 +2,6 @@ import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
-  EnvironmentId,
   isOrchestrationV2WorkActive,
   ModelSelection,
   OrchestrationV2DomainEvent,
@@ -44,6 +43,7 @@ import {
   withMetrics,
 } from "../observability/Metrics.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
+import * as ComputeTargets from "../peer/computeTargets.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -416,33 +416,10 @@ export const layerWithOptions = (
           Effect.orElseSucceed(() => null),
         );
       });
-      const readComputeTargets = Effect.gen(function* () {
-        if (options.configureMcp === false || Option.isNone(serverSettings)) return undefined;
-        const settings = yield* serverSettings.value.getSettings.pipe(
-          Effect.orElseSucceed(() => undefined),
-        );
-        if (
-          settings === undefined ||
-          !settings.linkedEnvironmentsEnabled ||
-          settings.computeEnvironmentIds.length === 0
-        ) {
-          return undefined;
-        }
-        const targets: Array<
-          import("@t3tools/provider-core/server/mcpSession").CloudComputeTarget
-        > = [];
-        for (const rawId of settings.computeEnvironmentIds) {
-          const environmentId = EnvironmentId.make(rawId);
-          const link = Option.isSome(peerLinks)
-            ? yield* peerLinks.value.get(environmentId).pipe(
-                Effect.map(Option.getOrUndefined),
-                Effect.orElseSucceed(() => undefined),
-              )
-            : undefined;
-          targets.push({ environmentId, label: link?.label ?? rawId });
-        }
-        return targets;
-      });
+      const readComputeTargets =
+        options.configureMcp === false
+          ? Effect.undefined
+          : ComputeTargets.readComputeTargets(serverSettings, peerLinks);
       const layerScope = yield* Effect.scope;
       // Group signals stop providers before restart capture; drop post-signal events so recovery owns that state.
       const shutdownSignal = { received: false };

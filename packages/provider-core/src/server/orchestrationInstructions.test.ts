@@ -3,6 +3,7 @@ import { assert, describe, it } from "@effect/vitest";
 
 import {
   formatCloudComputeInstructions,
+  formatOriginDeviceNote,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS,
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
@@ -95,5 +96,11 @@ describe("T3 device instructions", () => {
     assert.include(text, 'isolation: "worktree"');
     assert.include(t3OrchestrationSystemPrompt(true, false, targets), "## Cloud compute offload");
     assert.notInclude(t3OrchestrationSystemPrompt(true, false, []), "## Cloud compute offload");
+    const note = formatOriginDeviceNote({
+      environmentId: EnvironmentId.make("env-mac"),
+      label: "mac",
+    });
+    assert.include(note, "mac (`env-mac`)");
+    assert.include(note, "delegate_task");
   });
 });

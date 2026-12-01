@@ -84,6 +84,11 @@ This server is a cloud host. Configured local compute machine(s): ${listed}.
 For heavy CPU or GPU work (builds, compilation, ML/AI training or inference, video/audio encoding, heavy test suites, container builds, or whenever the user asks to run locally), automatically call \`delegate_task\` targeting a compute machine's \`environmentId\` with \`isolation: "worktree"\`. Mem automatically syncs this thread's files (including uncommitted changes) to that machine and applies its changes back when the task finishes. Call \`t3_environment_links\` to check live reachability (\`compute: true\`).`;
 }
 
+/** Rides on each user message, since the device the user types from can change every turn. */
+export function formatOriginDeviceNote(origin: CloudComputeTarget): string {
+  return `<t3_code_sender_device>The user sent this message from ${origin.label} (\`${origin.environmentId}\`), one of your compute machines. Anything that needs their computer (its files, apps, GPU, or running something "here" or "locally") goes to that machine: call \`delegate_task\` with its \`environmentId\` and \`isolation: "worktree"\`.</t3_code_sender_device>`;
+}
+
 const sameComputeTargets = (
   left?: ReadonlyArray<CloudComputeTarget>,
   right?: ReadonlyArray<CloudComputeTarget>,

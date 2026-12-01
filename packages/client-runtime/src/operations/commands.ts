@@ -27,6 +27,7 @@ import {
   type ThreadEnvMode,
   type UploadChatAttachment,
   type GuestMessageId,
+  type EnvironmentId,
 } from "@t3tools/contracts";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
@@ -682,6 +683,20 @@ export const setThreadInteractionMode = Effect.fn("EnvironmentCommands.setThread
     });
   },
 );
+
+/** Marks a message with the machine of the client that sent it, when that is another machine. */
+export function withSenderEnvironment(
+  input: StartThreadTurnInput,
+  sender: EnvironmentId | null,
+  target: EnvironmentId,
+): StartThreadTurnInput {
+  if (sender === null || sender === target) return input;
+  const context = input.message.context ?? { version: 1 as const, records: [] };
+  return {
+    ...input,
+    message: { ...input.message, context: { ...context, origin: { environmentId: sender } } },
+  };
+}
 
 export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(function* (
   input: StartThreadTurnInput,

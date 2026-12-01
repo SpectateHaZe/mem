@@ -42,6 +42,7 @@ import {
   resumeThreadQueue,
   setThreadLifecycle,
   startThreadTurn,
+  withSenderEnvironment,
 } from "./commands.ts";
 
 const layerTestRandom = Layer.succeed(
@@ -570,4 +571,28 @@ describe("V2 environment commands", () => {
       ]);
     }).pipe(Effect.provide(layerTestRandom)),
   );
+});
+
+describe("withSenderEnvironment", () => {
+  const input = {
+    threadId: v2ThreadId,
+    message: { messageId: MessageId.make("m"), role: "user" as const, text: "hi", attachments: [] },
+    runtimeMode: "full-access" as const,
+    interactionMode: "default" as const,
+  };
+  const cloud = EnvironmentId.make("env-vds");
+  const mac = EnvironmentId.make("env-mac");
+
+  it("marks a message sent to another machine with this client's machine", () => {
+    expect(withSenderEnvironment(input, mac, cloud).message.context).toEqual({
+      version: 1,
+      records: [],
+      origin: { environmentId: mac },
+    });
+  });
+
+  it("leaves messages to this machine, or from a client without one, unmarked", () => {
+    expect(withSenderEnvironment(input, mac, mac)).toBe(input);
+    expect(withSenderEnvironment(input, null, cloud)).toBe(input);
+  });
 });

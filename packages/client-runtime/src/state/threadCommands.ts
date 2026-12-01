@@ -20,6 +20,7 @@ import {
 } from "./runtime.ts";
 import {
   type InterruptThreadTurnInput,
+  type StartThreadTurnInput,
   archiveThread,
   closeGuestShare,
   resolveGuestMessage,
@@ -50,6 +51,7 @@ import {
   settleThread,
   snoozeThread,
   startThreadTurn,
+  withSenderEnvironment,
   stopThreadSession,
   unarchiveThread,
   unlinkThreadPullRequest,
@@ -73,6 +75,8 @@ export type LoadEarlierThreadHistoryInput = {
 export function createThreadEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | SecureRandom.SecureRandom | R, E>,
   snapshotAtom: (environmentId: EnvironmentId) => Atom.Atom<OrchestrationV2ShellSnapshot | null>,
+  /** This client's own machine, which a message to another machine names as its sender. */
+  senderEnvironmentId: () => EnvironmentId | null = () => null,
 ) {
   const scheduler = createAtomCommandScheduler();
   const concurrency = {
@@ -267,7 +271,12 @@ export function createThreadEnvironmentAtoms<R, E>(
     }),
     startTurn: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:start-turn",
-      execute: startThreadTurn,
+      execute: Effect.fn("ThreadCommands.startTurn")(function* (input: StartThreadTurnInput) {
+        const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+        return yield* startThreadTurn(
+          withSenderEnvironment(input, senderEnvironmentId(), supervisor.target.environmentId),
+        );
+      }),
       scheduler,
       concurrency,
     }),

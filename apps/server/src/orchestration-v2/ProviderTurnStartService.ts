@@ -31,6 +31,8 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import { subagentProviderUsable, withLowUsageInstructions } from "../rooms/lowUsage.ts";
+import { readComputeTargets, withSenderDevice } from "../peer/computeTargets.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
@@ -152,6 +154,7 @@ export const layer: Layer.Layer<
   Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const peerLinks = yield* Effect.serviceOption(PeerLinks.PeerLinks);
     const turnAnalytics = yield* ProviderUsageAnalytics.ProviderTurnAnalytics;
     const contextHandoffService = yield* ContextHandoffService.ContextHandoffServiceV2;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -844,10 +847,14 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
-      const projectedText = projectComposerContextForProvider({
-        text: message.text,
-        records: message.context?.records ?? [],
-      });
+      const projectedText = withSenderDevice(
+        projectComposerContextForProvider({
+          text: message.text,
+          records: message.context?.records ?? [],
+        }),
+        message.context,
+        yield* readComputeTargets(Option.some(serverSettings), peerLinks),
+      );
       const savedLowUsage = yield* serverSettings.getSettings.pipe(
         Effect.map(({ lowUsageThreads }) =>
           lowUsageThreads.find((entry) => entry.threadId === run.threadId),

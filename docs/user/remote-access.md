@@ -253,6 +253,9 @@ server's files changed meanwhile and the changes conflict, the task result says 
 have conflict markers. Your computer must stay on and reachable from the server, for example
 over Tailscale.
 
+With more than one computer enabled, work that needs your computer goes to the one you are
+typing on: the desktop app tells the server which computer each message comes from.
+
 ## Browser on a remote environment
 
 Browser tabs belong to the environment, so you and your agents see the same
