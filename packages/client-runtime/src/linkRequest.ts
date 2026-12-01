@@ -8,6 +8,7 @@ import {
   resolveEnvironmentMachineKind,
   type ServerConfig,
 } from "@t3tools/contracts";
+import { isLoopbackHost } from "@t3tools/shared/preview";
 import * as Option from "effect/Option";
 
 import type { EnvironmentPresentation } from "./connection/presentation.ts";
@@ -90,16 +91,30 @@ export function linkableMachines(input: {
   const linkedIds = new Set(
     input.links.flatMap((link) => (link.status === "expired" ? [] : [link.environmentId])),
   );
+  const routeUrls = (environment: (typeof input.environments)[number]) =>
+    connectionRoutes(environment.entry).flatMap((route) => {
+      const url = route.target._tag === "RelayConnectionTarget" ? null : routeHttpBaseUrl(route);
+      return url === null ? [] : [url];
+    });
+  const isLoopback = (url: string) => {
+    try {
+      return isLoopbackHost(new URL(url).hostname);
+    } catch {
+      return false;
+    }
+  };
+  // A loopback address reaches this client's own host, so only a thread environment there can use it.
+  const thread = input.environments.find(
+    (environment) => environment.environmentId === input.threadEnvironmentId,
+  );
+  const threadOnThisHost = thread !== undefined && routeUrls(thread).some(isLoopback);
   const saved = input.environments
     .filter((environment) => environment.environmentId !== input.threadEnvironmentId)
     .map((environment) => {
       const reported = (environment.serverConfig?.directEndpoints ?? []).map(
         (endpoint) => endpoint.httpBaseUrl,
       );
-      const routes = connectionRoutes(environment.entry).flatMap((route) => {
-        const url = route.target._tag === "RelayConnectionTarget" ? null : routeHttpBaseUrl(route);
-        return url === null ? [] : [url];
-      });
+      const routes = routeUrls(environment).filter((url) => threadOnThisHost || !isLoopback(url));
       const connect = input.connect.get(environment.environmentId)?.environment.endpoint;
       return {
         environmentId: environment.environmentId,

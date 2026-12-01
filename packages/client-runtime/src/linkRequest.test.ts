@@ -261,6 +261,31 @@ describe("linkableMachines", () => {
     ]);
   });
 
+  it("offers this client's loopback address only to an environment on the same host", () => {
+    const vds = presentation("environment-vds", "VDS", { saved: ["https://vds.ts.net"] });
+    const mac = presentation("environment-mac", "Mac", {
+      saved: ["http://127.0.0.1:3773"],
+      reported: ["https://mac.ts.net"],
+    });
+    const listed = (thread: typeof vds) =>
+      linkableMachines({
+        environments: [vds, mac],
+        threadEnvironmentId: thread.environmentId,
+        links: [],
+        connect: new Map(),
+      }).find((machine) => machine.environmentId === mac.environmentId)?.urls;
+    expect(listed(vds)).toEqual(["https://mac.ts.net"]);
+    const sameHost = presentation("environment-dev", "Dev", { saved: ["http://localhost:4000"] });
+    expect(
+      linkableMachines({
+        environments: [sameHost, mac],
+        threadEnvironmentId: sameHost.environmentId,
+        links: [],
+        connect: new Map(),
+      })[0]?.urls,
+    ).toEqual(["https://mac.ts.net", "http://127.0.0.1:3773"]);
+  });
+
   it("no longer counts a machine as linked once its link expired", () => {
     const here = presentation("environment-here", "Here", { saved: ["http://localhost:3773"] });
     const vps = presentation("environment-vps", "VPS", { saved: ["https://vps.ts.net"] });
