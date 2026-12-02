@@ -11,6 +11,10 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as DeviceService from "../../../device/DeviceService.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as PeerLinks from "../../../peer/PeerLinks.ts";
+import { senderDeviceFor } from "../../../peer/senderDevice.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
 import { threadWorkspaceRoot } from "../../../project/threadWorkspaceRoot.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -92,6 +96,35 @@ const requireDeviceAccess = McpInvocationContext.requireThreadMcpCapability("dev
       }),
   ),
 );
+
+/**
+ * On a cloud host, simulators belong to the computer the user is typing on. Its device sessions
+ * live in its own threads, so the work goes there; naming a host here keeps the host's devices.
+ */
+const requireDevicesHere = Effect.fn("handlers.requireDevicesHere")(function* (
+  scope: McpInvocationContext.McpThreadInvocationScope,
+  hostId: string | undefined,
+) {
+  if (hostId !== undefined) return;
+  const device = yield* senderDeviceFor({
+    threads: yield* ThreadManagement.ThreadManagementService,
+    settings: yield* ServerSettings.ServerSettingsService,
+    links: yield* Effect.serviceOption(PeerLinks.PeerLinks),
+    hereEnvironmentId: scope.environmentId,
+    threadId: scope.thread.threadId,
+  }).pipe(Effect.mapError((error) => new DeviceToolUnavailableError({ reason: error.message })));
+  const useHere = `To use a device host on this server instead, pass its hostId (\`device_list\` with hostId "${LOCAL_DEVICE_HOST_ID}" lists this server's own).`;
+  if (device.kind === "device") {
+    return yield* new DeviceToolUnavailableError({
+      reason: `The user is typing on ${device.label}, so use its simulators and emulators: delegate the device work with \`delegate_task\` (environmentId "${device.environmentId}", isolation "worktree") and tell the child to call \`device_list\` and \`device_open\` there. ${useHere}`,
+    });
+  }
+  if (device.kind === "unlinked") {
+    return yield* new DeviceToolUnavailableError({
+      reason: `The user is typing on ${device.label}, which is not linked to this cloud host, so its simulators are out of reach. Ask them to open Mem on it in Cloud mode. ${useHere}`,
+    });
+  }
+});
 
 export const resolveHostId = Effect.fn("handlers.resolveHostId")(function* (
   hosts: ReadonlyArray<DeviceHostSummary>,
@@ -192,6 +225,7 @@ const handlers = {
   device_list: McpToolAccess.readsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* requireDeviceAccess;
+      yield* requireDevicesHere(scope, input?.hostId);
       const devices = yield* DeviceService.DeviceService;
       const state = yield* devices.list;
       if (state.hostStatus === "disabled") {
@@ -219,6 +253,7 @@ const handlers = {
   device_open: McpToolAccess.actsAsCaller((input) =>
     Effect.gen(function* () {
       const scope = yield* requireDeviceAccess;
+      yield* requireDevicesHere(scope, input?.hostId);
       const devices = yield* DeviceService.DeviceService;
       const state = yield* devices.list;
       if (state.hostStatus === "disabled") {

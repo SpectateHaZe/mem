@@ -1,8 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  deviceLabel,
   resolveComputeAutoLinkStep,
   resolveLocalComputeWorkerState,
 } from "@t3tools/client-runtime/cloud-mode";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthAccessReadScope,
   AuthAccessWriteScope,
@@ -11,11 +13,13 @@ import {
 } from "@t3tools/contracts";
 import { useEffect, useEffectEvent, useRef } from "react";
 
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { linkThisComputerAsCompute } from "~/state/cloudComputeLink";
 import { useCloudEnvironmentId, useIsCloudMode } from "~/state/cloudMode";
 import { useEnvironments, usePrimaryEnvironment } from "~/state/environments";
 import { peerLinkEnvironment, useLinkableMachines } from "~/state/peerLinks";
 import { useEnvironmentQuery } from "~/state/query";
+import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 
@@ -54,12 +58,91 @@ export function CloudComputeAutoLinkCoordinator() {
     return null;
   }
   return (
-    <AutoLink
-      key={`${cloudEnvironmentId}:${localEnvironmentId}`}
-      cloudEnvironmentId={cloudEnvironmentId}
-      localEnvironmentId={localEnvironmentId}
-    />
+    <>
+      <AutoLink
+        key={`${cloudEnvironmentId}:${localEnvironmentId}`}
+        cloudEnvironmentId={cloudEnvironmentId}
+        localEnvironmentId={localEnvironmentId}
+      />
+      <DeviceAccessDefault
+        key={`device:${cloudEnvironmentId}:${localEnvironmentId}`}
+        cloudEnvironmentId={cloudEnvironmentId}
+        localEnvironmentId={localEnvironmentId}
+      />
+    </>
   );
+}
+
+const deviceAccessKey = (cloudId: EnvironmentId, localId: EnvironmentId) =>
+  `mem.cloudDeviceAccess.${cloudId}.${localId}`;
+
+/**
+ * Cloud mode lets the VDS's agents use the screen of the computer you type on. That is on by
+ * default for each of your computers, once: turning it off later in Settings sticks.
+ */
+function DeviceAccessDefault({
+  cloudEnvironmentId,
+  localEnvironmentId,
+}: {
+  readonly cloudEnvironmentId: EnvironmentId;
+  readonly localEnvironmentId: EnvironmentId;
+}) {
+  const { environments } = useEnvironments();
+  const cloud = environments.find((entry) => entry.environmentId === cloudEnvironmentId);
+  const local = environments.find((entry) => entry.environmentId === localEnvironmentId);
+  const canWriteLocalSettings = useEnvironmentScope(localEnvironmentId, AuthSettingsWriteScope);
+  const startedRef = useRef(false);
+  const platform = local?.serverConfig?.environment.platform.os ?? null;
+  const ready =
+    canWriteLocalSettings &&
+    local?.connection.phase === "connected" &&
+    local.serverConfig !== null &&
+    (platform === "darwin" || platform === "windows") &&
+    !readSettled(deviceAccessKey(cloudEnvironmentId, localEnvironmentId));
+  const alreadyOn = local?.serverConfig?.settings.linkedDeviceAccess === true;
+
+  const turnOn = useEffectEvent(() => {
+    if (startedRef.current || local === undefined) return;
+    startedRef.current = true;
+    const key = deviceAccessKey(cloudEnvironmentId, localEnvironmentId);
+    if (alreadyOn) {
+      writeSettled(key);
+      return;
+    }
+    const name = deviceLabel(local.label, platform);
+    const cloudLabel = cloud?.label ?? "your VDS";
+    const setAccess = (linkedDeviceAccess: boolean) =>
+      runAtomCommand(
+        appAtomRegistry,
+        serverEnvironment.updateSettings,
+        { environmentId: localEnvironmentId, input: { patch: { linkedDeviceAccess } } },
+        { label: "default cloud device access", reportFailure: false },
+      );
+    void setAccess(true).then((result) => {
+      if (result._tag !== "Success") return;
+      writeSettled(key);
+      const id = toastManager.add(
+        stackedThreadToast({
+          type: "info",
+          title: `Agents on ${cloudLabel} can use ${name}`,
+          description:
+            "When you message from this computer, screen tools act here instead of on the server. Press Esc to stop one. Change it in Settings → Environments → Run mode.",
+          actionProps: {
+            children: "Turn off",
+            onClick: () => {
+              toastManager.close(id);
+              void setAccess(false);
+            },
+          },
+        }),
+      );
+    });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes this computer's server setting, an outside system, once it reports in
+  useEffect(() => {
+    if (ready) turnOn();
+  }, [ready]);
+  return null;
 }
 
 function AutoLink({

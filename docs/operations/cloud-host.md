@@ -97,3 +97,10 @@ workstation while keeping threads and files on the VDS, link that machine from t
 as a **Compute worker** (`computeEnvironmentIds` in server settings). Delegated worktree tasks
 automatically snapshot uncommitted and untracked files to the compute machine via
 `/api/peer/workspace-sync/*` and apply the resulting binary diff back on completion.
+
+Screen tools (`computer_screenshot`, `computer_act`) on a host with compute machines act on the
+linked computer that sent the thread's latest message, over the same peer link. That computer
+enforces its own `linkedDeviceAccess` setting and accepts only links paired with full access.
+A call never falls back to the VDS's own screen. `device_*` tools are not forwarded, because their
+sessions belong to a thread; agents delegate that work to the computer instead. Preview stays on
+the VDS.

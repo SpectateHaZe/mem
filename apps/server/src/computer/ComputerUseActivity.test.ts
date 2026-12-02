@@ -59,17 +59,23 @@ it("recognises the agent's own Esc only for the key action", () => {
   expect(ComputerUseActivity.pressesEscape({ action: "key", text: "escapex" })).toBe(false);
 });
 
-it.effect("Esc stops every thread using the screen, and holds their actions for a while", () =>
+it.effect("Esc stops every caller using the screen, and holds their actions for a while", () =>
   Effect.gen(function* () {
     const activity = yield* ComputerUseActivity.ComputerUseActivity;
     const other = { threadId: ThreadId.make("thread-2"), projectId: ProjectId.make("project-1") };
+    const cloud = { linkSessionId: "vds-link" };
     yield* activity.act(caller, { action: "click", x: 1, y: 1 });
     // A later screenshot from another thread must not take the stop away from the first.
     yield* activity.screenshot(other, { width: 1000, height: 500 });
+    yield* activity.act(cloud, { action: "click", x: 2, y: 2 });
     yield* TestClock.adjust(2_000);
+    // The cloud host's thread lives there, so only threads here are handed back to interrupt.
     expect(yield* activity.stop()).toEqual([caller, other]);
-    expect(yield* activity.stoppedRecently(caller.threadId)).toBe(true);
+    expect(yield* activity.stoppedRecently(caller)).toBe(true);
+    expect(yield* activity.stoppedRecently(cloud)).toBe(true);
+    expect(yield* activity.stoppedRecently({ linkSessionId: "another-link" })).toBe(false);
     yield* TestClock.adjust(ComputerUseActivity.COMPUTER_USE_STOP_HOLD_MS);
-    expect(yield* activity.stoppedRecently(caller.threadId)).toBe(false);
+    expect(yield* activity.stoppedRecently(caller)).toBe(false);
+    expect(yield* activity.stoppedRecently(cloud)).toBe(false);
   }).pipe(Effect.provide(ComputerUseActivity.layer)),
 );

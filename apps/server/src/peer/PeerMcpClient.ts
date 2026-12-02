@@ -58,7 +58,11 @@ const ToolCallResponse = Schema.Struct({
   result: Schema.optional(
     Schema.Struct({
       content: Schema.Array(
-        Schema.Struct({ type: Schema.String, text: Schema.optional(Schema.String) }),
+        Schema.Struct({
+          type: Schema.String,
+          text: Schema.optional(Schema.String),
+          data: Schema.optional(Schema.String),
+        }),
       ),
       structuredContent: Schema.optional(Schema.Unknown),
       isError: Schema.optional(Schema.Boolean),
@@ -91,6 +95,27 @@ const linkedEnvironmentsOffThere = new OrchestratorMcpFailure({
   message:
     "The linked environment has Linked environments turned off. Turn it on in its Settings → Labs.",
 });
+
+/**
+ * Image tools (`computer_screenshot`) send their pixels as an image part beside the text
+ * metadata; put them back where the tool's own result schema has them. `includeImage: false`
+ * sends none, and the size alone is what was asked for.
+ */
+export const withImageData = (
+  text: string,
+  content: ReadonlyArray<{ readonly type: string; readonly data?: string | undefined }>,
+): string => {
+  const image = content.find((part) => part.type === "image");
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (typeof parsed !== "object" || parsed === null || !("screenshot" in parsed)) return text;
+    const screenshot = parsed.screenshot;
+    if (typeof screenshot !== "object" || screenshot === null) return text;
+    return JSON.stringify({ ...parsed, screenshot: { ...screenshot, data: image?.data ?? "" } });
+  } catch {
+    return text;
+  }
+};
 
 /** The body of an MCP response: JSON, or a single server-sent event carrying JSON. */
 const responseJson = (contentType: string | undefined, text: string) =>
@@ -247,7 +272,7 @@ const make = Effect.gen(function* () {
         );
       }
       const success = Schema.fromJsonString(input.success);
-      return yield* Schema.decodeEffect(success)(text).pipe(
+      return yield* Schema.decodeEffect(success)(withImageData(text, body.result.content)).pipe(
         Effect.map(Result.succeed),
         Effect.mapError(
           () =>

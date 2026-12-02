@@ -24,8 +24,12 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspaceSync from "./WorkspaceSync.ts";
 
-export const PEER_WORKSPACE_SYNC_IMPORT_PATH = "/api/peer/workspace-sync/import";
-export const PEER_WORKSPACE_SYNC_DIFF_PATH = "/api/peer/workspace-sync/diff";
+import {
+  PEER_WORKSPACE_SYNC_DIFF_PATH,
+  PEER_WORKSPACE_SYNC_IMPORT_PATH,
+} from "./PeerForwarding.ts";
+
+export { PEER_WORKSPACE_SYNC_DIFF_PATH, PEER_WORKSPACE_SYNC_IMPORT_PATH };
 
 const decodeImportInput = Schema.decodeUnknownEffect(
   Schema.fromJsonString(PeerWorkspaceSyncImportInput),

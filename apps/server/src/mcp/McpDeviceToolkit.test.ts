@@ -7,6 +7,7 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -16,6 +17,10 @@ import * as ServerConfig from "../config.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import * as PeerLinksTestkit from "../peer/PeerLinks.testkit.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
 
@@ -150,6 +155,8 @@ const layerTest = McpHttpServer.layerDeviceToolkit.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
   Layer.provideMerge(layerDeviceServiceMock),
+  Layer.provide(PeerLinksTestkit.layerNoLinks),
+  Layer.provide(ServerSettings.layerTest()),
   Layer.provide(layerProjectsMock),
   Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-device-toolkit-test-" })),
   Layer.provide(NodeServices.layer),
@@ -274,6 +281,8 @@ it.effect("rejects unavailable agent access before booting or opening a device",
       McpHttpServer.layerDeviceToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
+        Layer.provide(PeerLinksTestkit.layerNoLinks),
+        Layer.provide(ServerSettings.layerTest()),
         Layer.provide(layerUnavailable),
         Layer.provide(layerProjectsMock),
         Layer.provide(
@@ -414,6 +423,8 @@ describe("device targeting across hosts", () => {
         McpHttpServer.layerDeviceToolkit.pipe(
           Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
           Layer.provideMerge(McpToolAccessTestkit.liveThreadsLayer),
+          Layer.provide(PeerLinksTestkit.layerNoLinks),
+          Layer.provide(ServerSettings.layerTest()),
           Layer.provide(layerDevices),
           Layer.provide(layerProjectsMock),
           Layer.provide(
@@ -630,4 +641,61 @@ describe("device targeting across hosts", () => {
       }),
     ),
   );
+});
+
+it.effect("on a cloud host, sends device work to the computer the user typed on", () => {
+  const mac = EnvironmentId.make("environment-mac");
+  const layerCloud = McpHttpServer.layerDeviceToolkit.pipe(
+    Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+    Layer.provide(
+      Layer.mock(ThreadManagement.ThreadManagementService)({
+        getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
+        getProjectThreadRecords: ({ threadId: id }) =>
+          Effect.succeed({
+            thread: McpToolAccessTestkit.liveThreadShell(id),
+            messages: [
+              {
+                role: "user",
+                createdAt: DateTime.makeUnsafe(0),
+                context: {
+                  version: 1,
+                  origin: { environmentId: mac, label: "spec (macOS)" },
+                  records: [],
+                },
+              },
+            ],
+          } as never),
+      }),
+    ),
+    Layer.provide(
+      Layer.mock(PeerLinks.PeerLinks)({
+        get: () => Effect.succeedSome({ environmentId: mac, label: "spec" } as never),
+      }),
+    ),
+    Layer.provide(ServerSettings.layerTest({ computeEnvironmentIds: [mac] })),
+    Layer.provide(layerDeviceServiceMock),
+    Layer.provide(layerProjectsMock),
+    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-device-cloud-test-" })),
+    Layer.provide(NodeServices.layer),
+  );
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const call = (name: string, args: Record<string, unknown>) =>
+      server
+        .callTool({ name, arguments: args })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(["device"])),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+    for (const name of ["device_list", "device_open"]) {
+      const redirected = yield* call(name, {});
+      expect(redirected.isError).toBe(true);
+      expect(JSON.stringify(redirected.content)).toContain(
+        `The user is typing on spec (macOS), so use its simulators and emulators: delegate the device work with \`delegate_task\` (environmentId \\"${mac}\\"`,
+      );
+    }
+    // Naming a host keeps this server's devices within reach, on purpose.
+    const listed = yield* call("device_list", { hostId: "local" });
+    expect(listed.isError).toBe(false);
+  }).pipe(Effect.provide(layerCloud));
 });

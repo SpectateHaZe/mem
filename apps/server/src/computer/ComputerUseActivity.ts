@@ -27,6 +27,16 @@ export const COMPUTER_USE_STOP_HOLD_MS = 15_000;
 
 const HIDDEN: Activity = { state: "hidden", threadId: null, point: null };
 
+/** A thread here, or another of the user's machines using this screen over its peer link. */
+export type ScreenCaller =
+  | { readonly threadId: ThreadId; readonly projectId: ProjectId }
+  | { readonly linkSessionId: string };
+
+const ownerKey = (caller: ScreenCaller) =>
+  "linkSessionId" in caller ? `link:${caller.linkSessionId}` : `thread:${caller.threadId}`;
+const callerThreadId = (caller: ScreenCaller | undefined) =>
+  caller !== undefined && "threadId" in caller ? caller.threadId : undefined;
+
 interface ScreenSize {
   readonly width: number;
   readonly height: number;
@@ -47,19 +57,22 @@ export class ComputerUseActivity extends Context.Service<
   ComputerUseActivity,
   {
     readonly screenshot: (
-      caller: { readonly threadId: ThreadId; readonly projectId: ProjectId } | undefined,
+      caller: ScreenCaller | undefined,
       size: ScreenSize,
     ) => Effect.Effect<void>;
     readonly act: (
-      caller: { readonly threadId: ThreadId; readonly projectId: ProjectId } | undefined,
+      caller: ScreenCaller | undefined,
       input: ComputerActInput,
     ) => Effect.Effect<void>;
-    /** Clears the glow; returns every thread to interrupt (none when there is nothing to stop). */
+    /**
+     * Clears the glow; returns every thread here to interrupt. Linked callers are not returned:
+     * their next action is refused instead, and their agent stops on that.
+     */
     readonly stop: () => Effect.Effect<
       ReadonlyArray<{ readonly threadId: ThreadId; readonly projectId: ProjectId }>
     >;
-    /** True while a thread Esc just stopped must not act. */
-    readonly stoppedRecently: (threadId: ThreadId) => Effect.Effect<boolean>;
+    /** True while a caller Esc just stopped must not act. */
+    readonly stoppedRecently: (caller: ScreenCaller) => Effect.Effect<boolean>;
     readonly changes: Stream.Stream<Activity>;
   }
 >()("t3/computer/ComputerUseActivity") {}
@@ -67,10 +80,8 @@ export class ComputerUseActivity extends Context.Service<
 const make = Effect.gen(function* () {
   const activity = yield* SubscriptionRef.make<Activity>(HIDDEN);
   // Every thread that used the screen since the glow came on; Esc stops all of them.
-  const owners = yield* Ref.make<
-    ReadonlyMap<ThreadId, { threadId: ThreadId; projectId: ProjectId }>
-  >(new Map());
-  const stoppedAtMs = yield* Ref.make<ReadonlyMap<ThreadId, number>>(new Map());
+  const owners = yield* Ref.make<ReadonlyMap<string, ScreenCaller>>(new Map());
+  const stoppedAtMs = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
   const screen = yield* Ref.make<ScreenSize | null>(null);
   const lastOwnEscapeAtMs = yield* Ref.make(Number.NEGATIVE_INFINITY);
   const linger = yield* FiberHandle.make();
@@ -81,38 +92,38 @@ const make = Effect.gen(function* () {
   });
 
   const show = Effect.fnUntraced(function* (
-    caller: { readonly threadId: ThreadId; readonly projectId: ProjectId } | undefined,
+    caller: ScreenCaller | undefined,
     next: (current: Activity) => Activity,
   ) {
     if (caller !== undefined) {
-      yield* Ref.update(owners, (current) => new Map(current).set(caller.threadId, caller));
+      yield* Ref.update(owners, (current) => new Map(current).set(ownerKey(caller), caller));
     }
     yield* SubscriptionRef.update(activity, next);
     yield* FiberHandle.run(linger, Effect.sleep(COMPUTER_USE_LINGER_MS).pipe(Effect.andThen(hide)));
   });
 
   const screenshot = Effect.fn("ComputerUseActivity.screenshot")(function* (
-    caller: { readonly threadId: ThreadId; readonly projectId: ProjectId } | undefined,
+    caller: ScreenCaller | undefined,
     size: ScreenSize,
   ) {
     yield* Ref.set(screen, size);
     // A look after an action keeps the stronger glow: the agent is still in control.
     yield* show(caller, (current) => ({
       state: current.state === "driving" ? "driving" : "inspecting",
-      threadId: caller?.threadId ?? current.threadId,
+      threadId: callerThreadId(caller) ?? current.threadId,
       point: current.point,
     }));
   });
 
   const act = Effect.fn("ComputerUseActivity.act")(function* (
-    caller: { readonly threadId: ThreadId; readonly projectId: ProjectId } | undefined,
+    caller: ScreenCaller | undefined,
     input: ComputerActInput,
   ) {
     if (pressesEscape(input)) yield* Ref.set(lastOwnEscapeAtMs, yield* Clock.currentTimeMillis);
     const point = pointerFraction(input, yield* Ref.get(screen));
     yield* show(caller, (current) => ({
       state: "driving",
-      threadId: caller?.threadId ?? current.threadId,
+      threadId: callerThreadId(caller) ?? current.threadId,
       point: point ?? current.point,
     }));
   });
@@ -120,21 +131,21 @@ const make = Effect.gen(function* () {
   const stop = Effect.fn("ComputerUseActivity.stop")(function* () {
     const nowMs = yield* Clock.currentTimeMillis;
     if (nowMs - (yield* Ref.get(lastOwnEscapeAtMs)) < OWN_ESCAPE_GRACE_MS) return [];
-    const targets = [...(yield* Ref.get(owners)).values()];
+    const stopped = [...(yield* Ref.get(owners)).entries()];
     yield* Ref.update(stoppedAtMs, (current) => {
       const next = new Map(current);
-      for (const target of targets) next.set(target.threadId, nowMs);
+      for (const [key] of stopped) next.set(key, nowMs);
       return next;
     });
     yield* FiberHandle.clear(linger);
     yield* hide;
-    return targets;
+    return stopped.flatMap(([, caller]) => ("threadId" in caller ? [caller] : []));
   });
 
   const stoppedRecently = Effect.fn("ComputerUseActivity.stoppedRecently")(function* (
-    threadId: ThreadId,
+    caller: ScreenCaller,
   ) {
-    const at = (yield* Ref.get(stoppedAtMs)).get(threadId);
+    const at = (yield* Ref.get(stoppedAtMs)).get(ownerKey(caller));
     return at !== undefined && (yield* Clock.currentTimeMillis) - at < COMPUTER_USE_STOP_HOLD_MS;
   });
 

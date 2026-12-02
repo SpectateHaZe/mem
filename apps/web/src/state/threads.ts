@@ -1,5 +1,6 @@
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
 import { useAtomValue } from "@effect/atom-react";
+import { deviceLabel } from "@t3tools/client-runtime/cloud-mode";
 import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
 import { arrayElementsEqual } from "@t3tools/client-runtime/state/entities";
 import {
@@ -19,6 +20,7 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { readEnvironment } from "./environments";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { serverEnvironment } from "./server";
 import { environmentShell } from "./shell";
@@ -34,7 +36,22 @@ export const olderSettledThreads = createOlderSettledThreadAtoms(
 export const threadEnvironment = createThreadEnvironmentAtoms(
   connectionAtomRuntime,
   threadFamilies.snapshotAtom,
-  () => appAtomRegistry.get(primaryEnvironmentIdAtom),
+  () => {
+    const environmentId = appAtomRegistry.get(primaryEnvironmentIdAtom);
+    if (environmentId === null) return null;
+    const environment = readEnvironment(environmentId);
+    return {
+      environmentId,
+      ...(environment === null
+        ? {}
+        : {
+            label: deviceLabel(
+              environment.label,
+              environment.serverConfig?.environment.platform.os ?? null,
+            ),
+          }),
+    };
+  },
 );
 const environmentThreads = createEnvironmentThreadStateAtoms(connectionAtomRuntime);
 export const environmentThreadDetails = createEnvironmentThreadDetailAtoms(

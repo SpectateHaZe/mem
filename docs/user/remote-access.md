@@ -259,6 +259,15 @@ over Tailscale.
 With more than one computer enabled, work that needs your computer goes to the one you are
 typing on: the desktop app tells the server which computer each message comes from.
 
+Agents on the server also see and control the screen of the computer you are typing on: each
+thread uses the computer that sent its latest message. On a Mac or Windows PC, Mem turns this on
+the first time it links to the server; turn it off with **Let agents use this computer** under
+**Run mode** on that computer. Each computer decides for itself, and only full-access threads can
+use it. If that computer is offline, has Mem closed, or has the setting off, the agent is told so
+and nothing runs on the server instead. Mem cannot see or control a phone, so requests sent from
+the mobile app or a browser cannot use a screen. The in-app browser preview runs on the server
+and streams to every device.
+
 ## Browser on a remote environment
 
 Browser tabs belong to the environment, so you and your agents see the same

@@ -584,15 +584,18 @@ describe("withSenderEnvironment", () => {
   const mac = EnvironmentId.make("env-mac");
 
   it("marks a message sent to another machine with this client's machine", () => {
-    expect(withSenderEnvironment(input, mac, cloud).message.context).toEqual({
+    expect(
+      withSenderEnvironment(input, { environmentId: mac, label: "spec (macOS)" }, cloud).message
+        .context,
+    ).toEqual({
       version: 1,
       records: [],
-      origin: { environmentId: mac },
+      origin: { environmentId: mac, label: "spec (macOS)" },
     });
   });
 
   it("leaves messages to this machine, or from a client without one, unmarked", () => {
-    expect(withSenderEnvironment(input, mac, mac)).toBe(input);
+    expect(withSenderEnvironment(input, { environmentId: mac }, mac)).toBe(input);
     expect(withSenderEnvironment(input, null, cloud)).toBe(input);
   });
 });

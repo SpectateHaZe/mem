@@ -64,6 +64,14 @@ export function CloudHomeSection() {
         Choose your VDS as Cloud home so new threads default there across all devices. Heavy CPU/GPU
         tasks offload to your linked local compute machine.
       </Text>
+      {cloudEnvironmentId !== null ? (
+        <Text className="px-2 text-xs text-foreground-muted">
+          Agents can&apos;t see or control this phone. When your latest message in a thread comes
+          from here, screen tools refuse instead of using the server, while simulators and the
+          browser run on your Cloud home and stream here. Send from your Mac or PC to let agents use
+          that computer&apos;s screen.
+        </Text>
+      ) : null}
     </View>
   );
 }
