@@ -39,6 +39,7 @@ import { taskPrompt } from "../../apps/server/src/mcp/delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../apps/server/src/mcp/McpInvocationContext.ts";
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
 import * as Contracts from "@t3tools/contracts";
+import type { CloudComputeTarget } from "@t3tools/provider-core/server/mcpSession";
 import {
   EnvironmentId,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
@@ -47,6 +48,7 @@ import {
 } from "@t3tools/contracts";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
+import { withSenderDevice } from "../../apps/server/src/peer/computeTargets.ts";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
@@ -289,6 +291,18 @@ export const McpToolUseCase = Schema.Struct({
     harness: Schema.optional(Schema.Literals(["claude", "codex"])),
     /** The Linked environments beta is on, so T3 lists its link tools. */
     linkedEnvironments: Schema.optional(Schema.Boolean),
+    /**
+     * Cloud mode: the thread runs on a cloud host with these compute machines, and the user typed
+     * the prompt on `sender`, one of them. T3 adds its compute and sender-device text.
+     */
+    cloud: Schema.optional(
+      Schema.Struct({
+        computeTargets: Schema.Array(
+          Schema.Struct({ environmentId: Schema.String, label: Schema.String }),
+        ),
+        sender: Schema.optional(Schema.String),
+      }),
+    ),
     /** delegate_task `role` for a delegated child. T3 builds the child's first message from it. */
     delegateRole: Schema.optional(OrchestratorMcpTaskRole),
     context: Schema.optional(Schema.String),
@@ -483,6 +497,14 @@ const pastedSecret = (name: string, input: Readonly<Record<string, unknown>>) =>
 const hiddenFromSubagents = enabledWhen(McpInvocationContext.hiddenFromSubagents);
 // The Linked environments beta starts off, and T3 lists its tools only while it is on.
 const hiddenWhileLinksOff = enabledWhen(McpInvocationContext.hiddenWhileLinksOff);
+const cloudTargets = (
+  setup: McpToolUseCase["setup"],
+): ReadonlyArray<CloudComputeTarget> | undefined =>
+  setup.cloud?.computeTargets.map((target) => ({
+    environmentId: Contracts.EnvironmentId.make(target.environmentId),
+    label: target.label,
+  }));
+
 const visibleT3Tools = (options: { readonly subagent?: boolean; readonly links?: boolean }) =>
   t3Tools.filter(
     (tool) =>
@@ -494,7 +516,11 @@ const visibleT3Tools = (options: { readonly subagent?: boolean; readonly links?:
  * T3's Claude Code options for an eval thread: its system prompt append and its hooks. `device` says
  * whether the thread holds the `device` capability, as agent device access decides.
  */
-const claudeQueryOptions = (model: Model, device = true) => {
+const claudeQueryOptions = (
+  model: Model,
+  device = true,
+  computeTargets?: ReadonlyArray<CloudComputeTarget>,
+) => {
   // Refs whose device text follows the capability read deviceToolsAvailable; older ones ignore it.
   const input: Parameters<typeof makeClaudeQueryOptions>[0] & {
     readonly deviceToolsAvailable?: boolean;
@@ -505,13 +531,18 @@ const claudeQueryOptions = (model: Model, device = true) => {
     cwd: null,
     mcpServers: { "t3-code": { type: "http", url: "http://127.0.0.1/mcp" } },
     deviceToolsAvailable: device,
+    ...(computeTargets === undefined ? {} : { computeTargets }),
   };
   return makeClaudeQueryOptions(input);
 };
 
 /** Text T3 appends to Claude Code's system prompt. Delegated children get the same text. */
-export const t3SystemAppend = (model: Model, device = true) => {
-  const { systemPrompt } = claudeQueryOptions(model, device);
+export const t3SystemAppend = (
+  model: Model,
+  device = true,
+  computeTargets?: ReadonlyArray<CloudComputeTarget>,
+) => {
+  const { systemPrompt } = claudeQueryOptions(model, device, computeTargets);
   if (isRecord(systemPrompt) && systemPrompt.type === "preset" && systemPrompt.append) {
     return systemPrompt.append;
   }
@@ -598,6 +629,7 @@ export const buildBase = (
     readonly nativeSubagent?: boolean;
     /** false: the thread has no agent device access, so T3's text leaves devices out. */
     readonly deviceAccess?: boolean;
+    readonly computeTargets?: ReadonlyArray<CloudComputeTarget>;
   },
 ) => {
   const t3 = visibleT3Tools(options);
@@ -621,7 +653,9 @@ export const buildBase = (
     .toSorted()
     .join("\n");
   const { model } = options;
-  const append = options.nativeSubagent ? "" : t3SystemAppend(model, options.deviceAccess);
+  const append = options.nativeSubagent
+    ? ""
+    : t3SystemAppend(model, options.deviceAccess, options.computeTargets);
   const modelLine = `You are powered by the model named ${MODELS[model]}. The exact model ID is ${model}.`;
   const joined = systemTexts.join("\n");
   // The capture's home directory names its user. Cases use `/home/user` paths instead.
@@ -688,6 +722,7 @@ const buildCodexBase = (
     readonly links?: boolean;
     /** false: the thread has no agent device access, so T3's text leaves devices out. */
     readonly deviceAccess?: boolean;
+    readonly computeTargets?: ReadonlyArray<CloudComputeTarget>;
   },
 ): Base => {
   const t3 = visibleT3Tools(options);
@@ -723,7 +758,11 @@ const buildCodexBase = (
   });
   const context = buildCodexAdditionalContext(
     { model: options.model, reasoningEffort: effort },
-    { browser: true, device: options.deviceAccess ?? true },
+    {
+      browser: true,
+      device: options.deviceAccess ?? true,
+      ...(options.computeTargets === undefined ? {} : { computeTargets: options.computeTargets }),
+    },
   );
   input.push(
     ...Object.entries(context).map(([key, entry]) => message(`<${key}>${entry.value}</${key}>`)),
@@ -1012,10 +1051,22 @@ export const buildMessages = (sample: Sample) => {
     }
     if (turn.text) push(turn.role, text(turn.text));
   }
-  const userText =
+  const projectedText =
     testCase.promptContext === undefined
       ? testCase.prompt
       : projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext });
+  const sender = testCase.setup.cloud?.sender;
+  const userText = withSenderDevice(
+    projectedText,
+    sender === undefined
+      ? undefined
+      : {
+          version: 1,
+          origin: { environmentId: Contracts.EnvironmentId.make(sender) },
+          records: [],
+        },
+    cloudTargets(testCase.setup),
+  );
   const prompt =
     sideChatContext === undefined ? userText : withInlineContext(sideChatContext, userText);
   const childPrompt = () => taskPrompt({ task: prompt, role: delegateRole });
@@ -2437,6 +2488,7 @@ const main = Effect.gen(function* () {
     role: McpToolUseCase["setup"]["role"],
     deviceAccess: boolean,
     links: boolean,
+    computeTargets?: ReadonlyArray<CloudComputeTarget>,
   ): Effect.Effect<Base, Schema.SchemaError> =>
     codex
       ? decodeCodexCapture(template).pipe(
@@ -2448,6 +2500,7 @@ const main = Effect.gen(function* () {
               subagent: role === "delegated-child",
               links,
               deviceAccess,
+              ...(computeTargets === undefined ? {} : { computeTargets }),
             }),
           ),
         )
@@ -2460,6 +2513,7 @@ const main = Effect.gen(function* () {
               nativeSubagent: role === "native-subagent",
               links,
               deviceAccess,
+              ...(computeTargets === undefined ? {} : { computeTargets }),
             });
             return role === "native-subagent"
               ? Effect.promise(() => t3SubagentContext(flags.model, deviceAccess)).pipe(
@@ -2470,18 +2524,22 @@ const main = Effect.gen(function* () {
         );
   // Codex has no native subagents; its cases with that role run as top-level threads.
   const baseKey = ({ setup }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.linkedEnvironments === true}`;
+    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.linkedEnvironments === true}:${JSON.stringify(setup.cloud?.computeTargets ?? null)}`;
   const base = yield* buildFor("top", true, false);
-  const bases = new Map<string, Base>([["top:true:false", base]]);
+  const bases = new Map<string, Base>([["top:true:false:null", base]]);
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;
-    const [role = "top", access, links] = key.split(":") as [
-      McpToolUseCase["setup"]["role"],
-      string,
-      string,
-    ];
-    bases.set(key, yield* buildFor(role, access === "true", links === "true"));
+    const { setup } = testCase;
+    bases.set(
+      key,
+      yield* buildFor(
+        codex && setup.role === "native-subagent" ? "top" : setup.role,
+        setup.world?.deviceAgentAccess !== false,
+        setup.linkedEnvironments === true,
+        cloudTargets(setup),
+      ),
+    );
   }
   const baseFor = (testCase: McpToolUseCase) => bases.get(baseKey(testCase)) ?? base;
   const effort = flags.effort ?? base.codex?.reasoning.effort ?? "high";

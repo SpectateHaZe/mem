@@ -41,6 +41,7 @@ import * as DeviceService from "../device/DeviceService.ts";
 import * as PullRequestReviewGuideService from "../pullRequest/PullRequestReviewGuideService.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as PeerLinksTestkit from "../peer/PeerLinks.testkit.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -228,6 +229,8 @@ it.effect.each([
         McpHttpServer.layerDeviceToolkit.pipe(
           Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
           Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+          Layer.provide(PeerLinksTestkit.layerNoLinks),
+          Layer.provide(ServerSettings.layerTest()),
           Layer.provide(
             Layer.mock(DeviceService.DeviceService)({
               locateSession: () => Effect.succeedNone,

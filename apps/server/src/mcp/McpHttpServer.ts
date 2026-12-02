@@ -27,6 +27,8 @@ import packageJson from "../../package.json" with { type: "json" };
 import { parseBearerToken } from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import * as ComputerUseActivity from "../computer/ComputerUseActivity.ts";
+import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as HtmlRender from "../htmlRender/HtmlRender.ts";
@@ -818,6 +820,8 @@ const registerComputerScreenshot = Effect.fn("McpHttpServer.registerComputerScre
     const settings = yield* ServerSettings.ServerSettingsService;
     const computerUseActivity = yield* ComputerUseActivity.ComputerUseActivity;
     const threads = yield* ThreadManagementService.ThreadManagementService;
+    const forwarding = yield* PeerForwarding.PeerForwarding;
+    const links = yield* PeerLinks.PeerLinks;
     const built = yield* decodeAsAdvertised(ComputerScreenshotToolkit);
     yield* registerImageTool(
       ComputerScreenshotTool,
@@ -830,6 +834,8 @@ const registerComputerScreenshot = Effect.fn("McpHttpServer.registerComputerScre
           Effect.provideService(ServerSettings.ServerSettingsService, settings),
           Effect.provideService(ComputerUseActivity.ComputerUseActivity, computerUseActivity),
           Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+          Effect.provideService(PeerForwarding.PeerForwarding, forwarding),
+          Effect.provideService(PeerLinks.PeerLinks, links),
         ),
       "screenshot",
       (error) => (isOrchestratorMcpFailure(error) ? error.message : "Desktop screenshot failed."),
@@ -1263,7 +1269,7 @@ export const layerDeviceToolkit = Layer.mergeAll(
   layerDeviceScreenshotRegistration,
 );
 
-const layerComputerToolkit = Layer.mergeAll(
+export const layerComputerToolkit = Layer.mergeAll(
   toolkitRegistration(ComputerActToolkit, ComputerHandlers.layerAct),
   imageToolRegistration(registerComputerScreenshot(), ComputerHandlers.layerScreenshot),
 );

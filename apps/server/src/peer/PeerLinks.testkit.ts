@@ -192,3 +192,18 @@ export const linkTo = (
         links.link({ url: peer.url, pairingCode: pairing.credential, access }),
       ),
     );
+
+/** PeerLinks for toolkits under test that never reach another machine: nothing is linked. */
+export const layerNoLinks = Layer.succeed(
+  PeerLinks.PeerLinks,
+  PeerLinks.PeerLinks.of({
+    enabled: Effect.succeed(false),
+    link: () => Effect.die("not linked in this test"),
+    describe: () => Effect.succeedNone,
+    list: Effect.succeed([]),
+    get: () => Effect.succeedNone,
+    unlink: () => Effect.succeed(false),
+    resolve: () => Effect.die("not linked in this test"),
+    recordOutcome: () => Effect.void,
+  }),
+);

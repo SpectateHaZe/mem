@@ -237,3 +237,21 @@ it.effect("renews a missing peer session once and reuses its replacement", () =>
     ]);
   }).pipe(Effect.scoped),
 );
+
+it("puts an image tool's pixels back into its screenshot result", () => {
+  const metadata = JSON.stringify({
+    screenshot: { mimeType: "image/png", width: 2, height: 1 },
+  });
+  const content = [
+    { type: "text", text: metadata },
+    { type: "image", data: "iVBORw0K" },
+  ];
+  expect(JSON.parse(PeerMcpClient.withImageData(metadata, content))).toEqual({
+    screenshot: { mimeType: "image/png", width: 2, height: 1, data: "iVBORw0K" },
+  });
+  // `includeImage: false` sends no image part; a tool without a screenshot is left alone.
+  expect(JSON.parse(PeerMcpClient.withImageData(metadata, [{ type: "text" }]))).toEqual({
+    screenshot: { mimeType: "image/png", width: 2, height: 1, data: "" },
+  });
+  expect(PeerMcpClient.withImageData('{"ok":true}', content)).toBe('{"ok":true}');
+});

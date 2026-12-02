@@ -43,8 +43,13 @@ export const withSenderDevice = (
   context: OrchestrationMessageContext | undefined,
   targets: ReadonlyArray<CloudComputeTarget> | undefined,
 ): string => {
-  const origin = context?.origin?.environmentId;
+  const origin = context?.origin;
   const target =
-    origin === undefined ? undefined : targets?.find((entry) => entry.environmentId === origin);
-  return target === undefined ? text : `${text}\n\n${formatOriginDeviceNote(target)}`;
+    origin === undefined
+      ? undefined
+      : targets?.find((entry) => entry.environmentId === origin.environmentId);
+  // The client's label tells same-named machines apart, as "spec (macOS)" and "spec (Windows)".
+  return target === undefined
+    ? text
+    : `${text}\n\n${formatOriginDeviceNote({ ...target, label: origin?.label ?? target.label })}`;
 };

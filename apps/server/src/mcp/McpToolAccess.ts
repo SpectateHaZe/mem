@@ -21,6 +21,7 @@ import {
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { assertNotLinked, assertSameLink, callerLinkOrigin } from "./linkOrigin.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
@@ -117,6 +118,63 @@ const orchestratingCaller = refuseReadOnlyClient.pipe(
 const requireThreadCaller = McpInvocationContext.McpInvocationContext.pipe(
   Effect.flatMap((scope) => McpInvocationContext.requireThreadScope(scope, "This tool")),
 );
+
+/** What a linked environment hears when this machine's user has not let it use the screen. */
+export const LINKED_SCREEN_OFF_MESSAGE =
+  'This computer has not allowed agents on other machines to use its screen. Its user can turn on "Let agents use this computer" in Settings → Environments → Run mode on this computer.';
+
+/**
+ * A call from another of the user's machines over its peer link, allowed only while this
+ * machine's user leaves `linkedDeviceAccess` on, and only for a link paired with full access:
+ * these tools skip approval prompts, as they do for threads here.
+ */
+const linkedScreenCaller = Effect.gen(function* () {
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  const client = scope.client;
+  if (client?.linked !== true)
+    return yield* McpInvocationContext.requireThreadScope(scope, "This tool");
+  if (McpInvocationContext.clientModeCeiling(client).runtimeMode !== "full-access") {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message:
+        "Only a link paired with full access, by a full-access thread, may use this computer's screen.",
+    });
+  }
+  const settings = yield* (yield* ServerSettings.ServerSettingsService).getSettings.pipe(
+    Effect.mapError(
+      () =>
+        new OrchestratorMcpFailure({
+          code: "orchestration_error",
+          message: "Couldn't read Mem's settings.",
+        }),
+    ),
+  );
+  if (!settings.linkedDeviceAccess) {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: LINKED_SCREEN_OFF_MESSAGE,
+    });
+  }
+});
+
+/**
+ * Uses this machine's own screen: for a thread here, or for one of the user's other machines
+ * over its peer link with this machine's consent. `acting` refuses read-only thread credentials.
+ */
+export const usesScreen = <P, A, E, R>(
+  acting: boolean,
+  handle: (params: P) => Effect.Effect<A, E, R>,
+) =>
+  declare(
+    (params: P) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        if (scope.thread === undefined) yield* linkedScreenCaller;
+        else if (acting) yield* writingCaller;
+        return yield* handle(params);
+      }),
+    undefined,
+  );
 
 export const reads = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
   declare(

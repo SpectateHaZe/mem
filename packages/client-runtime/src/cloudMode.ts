@@ -60,6 +60,15 @@ function formatPlatformHint(platform: string | null | undefined): string | null 
   }
 }
 
+/**
+ * A machine as Cloud mode names it to the VDS and its agents: "spec (macOS)", so two machines
+ * the user named alike are never confused in errors, settings or the agent's own notes.
+ */
+export function deviceLabel(label: string, platform: string | null | undefined): string {
+  const hint = formatPlatformHint(platform);
+  return hint === null ? label : `${label} (${hint})`;
+}
+
 export function disambiguateEnvironmentLabel(
   environment: CloudModeEnvironmentSummary,
   allEnvironments: ReadonlyArray<CloudModeEnvironmentSummary>,

@@ -18,11 +18,20 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as DeviceService from "../../../device/DeviceService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
+import * as PeerLinks from "../../../peer/PeerLinks.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
 
 const dependencies = [
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,
   DeviceService.DeviceService,
+];
+
+// Listing and opening first check which computer the user is typing on (a cloud host's sender).
+const routedDependencies = [
+  ...dependencies,
+  ServerSettings.ServerSettingsService,
+  PeerLinks.PeerLinks,
 ];
 
 const DeviceToolFailure = Schema.Union([DeviceToolError, OrchestratorMcpFailure]);
@@ -39,7 +48,7 @@ const DeviceListTool = Tool.make("device_list", {
   }),
   success: DeviceToolListResult,
   failure: DeviceToolFailure,
-  dependencies,
+  dependencies: routedDependencies,
 })
   .annotate(Tool.Title, "List devices")
   .annotate(Tool.Readonly, true)
@@ -54,7 +63,7 @@ const DeviceOpenTool = Tool.make("device_open", {
   success: DeviceToolOpenResult,
   failure: DeviceToolFailure,
   dependencies: [
-    ...dependencies,
+    ...routedDependencies,
     FileSystem.FileSystem,
     Path.Path,
     ServerConfig.ServerConfig,

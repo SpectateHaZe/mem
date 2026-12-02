@@ -20,6 +20,16 @@ describe("withSenderDevice", () => {
     assert.isTrue(text.startsWith("build it\n\n<t3_code_sender_device>"));
     assert.include(text, "mac (`env-mac`)");
     assert.notInclude(text, "env-pc");
+    // Same-named machines: the sending client's label tells them apart.
+    const labelled = withSenderDevice(
+      "build it",
+      {
+        ...context(EnvironmentId.make("env-pc")),
+        origin: { environmentId: EnvironmentId.make("env-pc"), label: "spec (Windows)" },
+      },
+      targets,
+    );
+    assert.include(labelled, "spec (Windows) (`env-pc`)");
   });
 
   it("adds nothing for a sender that is not a compute machine, or without one", () => {

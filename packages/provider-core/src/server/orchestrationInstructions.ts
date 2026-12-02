@@ -86,7 +86,7 @@ For heavy CPU or GPU work (builds, compilation, ML/AI training or inference, vid
 
 /** Rides on each user message, since the device the user types from can change every turn. */
 export function formatOriginDeviceNote(origin: CloudComputeTarget): string {
-  return `<t3_code_sender_device>The user sent this message from ${origin.label} (\`${origin.environmentId}\`), one of your compute machines. Anything that needs their computer (its files, apps, GPU, or running something "here" or "locally") goes to that machine: call \`delegate_task\` with its \`environmentId\` and \`isolation: "worktree"\`.</t3_code_sender_device>`;
+  return `<t3_code_sender_device>The user sent this message from ${origin.label} (\`${origin.environmentId}\`), one of your compute machines. \`computer_screenshot\` and \`computer_act\` already see and control its screen: call them directly. Anything else that needs their computer (its files, apps, simulators, GPU, or running something "here" or "locally") goes to that machine: call \`delegate_task\` with its \`environmentId\` and \`isolation: "worktree"\`.</t3_code_sender_device>`;
 }
 
 const sameComputeTargets = (

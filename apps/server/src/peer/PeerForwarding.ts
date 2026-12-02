@@ -30,10 +30,10 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as ServerSettings from "../serverSettings.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
-import {
-  PEER_WORKSPACE_SYNC_DIFF_PATH,
-  PEER_WORKSPACE_SYNC_IMPORT_PATH,
-} from "./PeerWorkspaceSyncHttp.ts";
+
+// Here, not beside their routes: those import the MCP server, which imports this module.
+export const PEER_WORKSPACE_SYNC_IMPORT_PATH = "/api/peer/workspace-sync/import";
+export const PEER_WORKSPACE_SYNC_DIFF_PATH = "/api/peer/workspace-sync/diff";
 
 /**
  * A peer's `/mcp` holds a wait open for its whole timeout without sending

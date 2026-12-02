@@ -285,7 +285,13 @@ export const OrchestrationMessageContext = Schema.Struct({
   version: Schema.Literal(1),
   guest: Schema.optional(GuestMessageAttribution),
   /** The machine of the client that sent the message, when it is not the thread's machine. */
-  origin: Schema.optional(Schema.Struct({ environmentId: EnvironmentId })),
+  origin: Schema.optional(
+    Schema.Struct({
+      environmentId: EnvironmentId,
+      /** Names the machine in errors, such as "spec (macOS)", even when it is not linked. */
+      label: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(128))),
+    }),
+  ),
   records: Schema.Array(Schema.Unknown)
     .check(
       Schema.isMaxLength(COMPOSER_CONTEXT_MAX_RECORDS),

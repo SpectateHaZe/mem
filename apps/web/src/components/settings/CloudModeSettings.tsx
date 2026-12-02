@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  deviceLabel,
   disambiguateEnvironmentLabel,
   resolveLocalComputeWorkerState,
   toggleComputeEnvironmentId,
@@ -15,7 +16,15 @@ import {
   type EnvironmentId,
   type PeerLinkSummary,
 } from "@t3tools/contracts";
-import { CheckIcon, CloudIcon, CpuIcon, LaptopIcon, LinkIcon, ServerIcon } from "lucide-react";
+import {
+  CheckIcon,
+  CloudIcon,
+  CpuIcon,
+  LaptopIcon,
+  LinkIcon,
+  MonitorIcon,
+  ServerIcon,
+} from "lucide-react";
 import { useState } from "react";
 
 import { connectPairing } from "~/connection/onboarding";
@@ -356,6 +365,24 @@ export function CloudModeSettings() {
           labelFor={labelFor}
         />
       ) : null}
+
+      {isCloudMode &&
+      cloudEnvironment &&
+      primaryEnvironment &&
+      primaryEnvironment.environmentId !== cloudEnvironment.environmentId ? (
+        <CloudDeviceAccessPanel
+          cloudEnvironmentId={cloudEnvironment.environmentId}
+          cloudLabel={labelFor(cloudEnvironment.environmentId)}
+          localEnvironmentId={primaryEnvironment.environmentId}
+          localName={deviceLabel(
+            primaryEnvironment.label,
+            primaryEnvironment.serverConfig?.environment.platform.os ?? null,
+          )}
+          localPlatform={primaryEnvironment.serverConfig?.environment.platform.os ?? null}
+          enabled={primaryEnvironment.serverConfig?.settings.linkedDeviceAccess === true}
+          screenControlOff={primaryEnvironment.serverConfig?.settings.computerUseMode === "off"}
+        />
+      ) : null}
     </SettingsSection>
   );
 }
@@ -589,6 +616,111 @@ function CloudComputeWorkersPanel({
             );
           })}
         </div>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * This computer's consent for agents on the cloud home to use its screen. The grant lives in this
+ * computer's own server settings, which refuse every link call while it is off.
+ */
+function CloudDeviceAccessPanel({
+  cloudEnvironmentId,
+  cloudLabel,
+  localEnvironmentId,
+  localName,
+  localPlatform,
+  enabled,
+  screenControlOff,
+}: {
+  readonly cloudEnvironmentId: EnvironmentId;
+  readonly cloudLabel: string;
+  readonly localEnvironmentId: EnvironmentId;
+  readonly localName: string;
+  readonly localPlatform: string | null;
+  readonly enabled: boolean;
+  readonly screenControlOff: boolean;
+}) {
+  const canWriteLocalSettings = useEnvironmentScope(localEnvironmentId, AuthSettingsWriteScope);
+  const canReadCloudLinks = useEnvironmentScope(cloudEnvironmentId, AuthAccessReadScope);
+  const linksQuery = useEnvironmentQuery(
+    canReadCloudLinks
+      ? peerLinkEnvironment.list({ environmentId: cloudEnvironmentId, input: {} })
+      : null,
+  );
+  const links = linksQuery.data?.links;
+  const linked =
+    links === undefined ? null : links.some((link) => link.environmentId === localEnvironmentId);
+  const updateServerSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    label: "update device access",
+    reportFailure: false,
+  });
+  const [busy, setBusy] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const supported = localPlatform === "darwin" || localPlatform === "windows";
+
+  const toggle = async (next: boolean) => {
+    if (busy || !canWriteLocalSettings) return;
+    setBusy(true);
+    setErrorMessage(null);
+    const result = await updateServerSettings({
+      environmentId: localEnvironmentId,
+      input: { patch: { linkedDeviceAccess: next } },
+    });
+    setBusy(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const cause = squashAtomCommandFailure(result);
+      setErrorMessage(cause instanceof Error ? cause.message : "Could not change device access.");
+    }
+  };
+
+  return (
+    <div className="space-y-3 border-t border-border/60 px-4 py-3.5">
+      <div className="flex items-start justify-between gap-3">
+        <div className="space-y-0.5">
+          <div className="flex items-center gap-1.5">
+            <MonitorIcon className="size-3.5 text-muted-foreground" />
+            <h4 className="text-xs font-medium text-foreground">Let agents use this computer</h4>
+            {enabled && supported && linked === true ? (
+              <Badge variant="success" size="sm">
+                On
+              </Badge>
+            ) : null}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            When you send a message from {localName}, agents on {cloudLabel} see and control this
+            screen instead of the server&apos;s. Each thread acts on the computer that sent its
+            latest message; from your phone or a browser there is no screen to use. Press Esc to
+            stop an agent that is using this computer.
+          </p>
+        </div>
+        <Switch
+          checked={enabled}
+          disabled={busy || !canWriteLocalSettings || !supported}
+          onCheckedChange={(checked) => void toggle(Boolean(checked))}
+          aria-label={`Let agents on ${cloudLabel} use ${localName}`}
+        />
+      </div>
+      {!supported ? (
+        <p className="text-xs text-muted-foreground">
+          Screen control works on macOS and Windows only.
+        </p>
+      ) : linked === false ? (
+        <p className="text-xs text-warning">
+          {localName} is not linked to {cloudLabel} yet, so agents there cannot reach it. Link it
+          under Local compute offload above.
+        </p>
+      ) : enabled && screenControlOff ? (
+        <p className="text-xs text-warning">
+          Computer control is off on this computer (Settings → Computer control), so agents cannot
+          use the screen until it is on.
+        </p>
+      ) : null}
+      {errorMessage ? (
+        <Alert variant="error">
+          <AlertDescription>{errorMessage}</AlertDescription>
+        </Alert>
       ) : null}
     </div>
   );
