@@ -3,6 +3,7 @@ import {
   type AcpRegistryDriverEnv,
 } from "@t3tools/provider-acp-registry/server";
 import type { ProviderDriverKind, UsageProviderKind } from "@t3tools/contracts";
+import { AmazonErgoDriver, type AmazonErgoDriverEnv } from "./Drivers/AmazonErgoDriver.ts";
 import { AntigravityDriver, type AntigravityDriverEnv } from "./Drivers/AntigravityDriver.ts";
 import { ClaudeDriver, type ClaudeDriverEnv } from "./Drivers/ClaudeDriver.ts";
 import { CodexDriver, type CodexDriverEnv } from "./Drivers/CodexDriver.ts";
@@ -20,6 +21,7 @@ import { KiroDriver, type KiroDriverEnv } from "@t3tools/provider-kiro/server";
 
 export type BuiltInDriversEnv =
   | AcpRegistryDriverEnv
+  | AmazonErgoDriverEnv
   | AntigravityDriverEnv
   | ClaudeDriverEnv
   | CodexDriverEnv
@@ -40,6 +42,7 @@ export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv
   OpenCodeDriver,
   AntigravityDriver,
   KiroDriver,
+  AmazonErgoDriver,
   PiDriver,
   MuseDriver,
   AcpRegistryDriver,
