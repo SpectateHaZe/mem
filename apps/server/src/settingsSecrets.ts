@@ -1,4 +1,5 @@
 import {
+  AmazonErgoSettings,
   AntigravitySettings,
   ClaudeSettings,
   CloudSpeechCredentials,
@@ -32,6 +33,7 @@ const providerSecretFields = new Map([
   ["codex", secretSettingsFields(CodexSettings)],
   ["claudeAgent", secretSettingsFields(ClaudeSettings)],
   ["antigravity", secretSettingsFields(AntigravitySettings)],
+  ["amazonErgo", secretSettingsFields(AmazonErgoSettings)],
   ...[
     cursorClient,
     grokClient,

@@ -950,6 +950,70 @@ export const AntigravitySettings = makeProviderSettingsSchema(
 );
 export type AntigravitySettings = typeof AntigravitySettings.Type;
 
+/** A Bedrock API key wins over access keys when both are set. */
+export const AmazonErgoSettings = makeProviderSettingsSchema(
+  {
+    enabled: Schema.Boolean.pipe(
+      Schema.withDecodingDefault(Effect.succeed(false)),
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+    ),
+    apiKey: SettingsSecretValue.pipe(
+      secretSetting,
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({
+        title: "Bedrock API key",
+        description:
+          "An Amazon Bedrock API key. Leave empty to use an AWS access key instead. Stored separately on the host.",
+        providerSettingsForm: { control: "password", placeholder: "ABSK…", clearWhenEmpty: "omit" },
+      }),
+    ),
+    accessKeyId: TrimmedString.pipe(
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({
+        title: "AWS access key ID",
+        description: "Used with the secret access key when no Bedrock API key is set.",
+        providerSettingsForm: { placeholder: "AKIA…", clearWhenEmpty: "omit" },
+      }),
+    ),
+    secretAccessKey: SettingsSecretValue.pipe(
+      secretSetting,
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({
+        title: "AWS secret access key",
+        description: "Stored separately on the host.",
+        providerSettingsForm: { control: "password", clearWhenEmpty: "omit" },
+      }),
+    ),
+    sessionToken: SettingsSecretValue.pipe(
+      secretSetting,
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({
+        title: "AWS session token",
+        description: "Only for temporary credentials.",
+        providerSettingsForm: {
+          control: "password",
+          placeholder: "Optional",
+          clearWhenEmpty: "omit",
+        },
+      }),
+    ),
+    region: TrimmedString.pipe(
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({
+        title: "AWS region",
+        description: "Bedrock region the requests go to. Defaults to us-west-2.",
+        providerSettingsForm: { placeholder: "us-west-2", clearWhenEmpty: "omit" },
+      }),
+    ),
+    customModels: Schema.Array(CustomModelSetting).pipe(
+      Schema.withDecodingDefault(Effect.succeed([])),
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
+    ),
+  },
+  { order: ["apiKey", "accessKeyId", "secretAccessKey", "sessionToken", "region"] },
+);
+export type AmazonErgoSettings = typeof AmazonErgoSettings.Type;
+
 export const UsageLimitSourceConfig = Schema.Struct({
   kind: Schema.Literal("cliproxy"),
   label: Schema.optional(TrimmedNonEmptyString),
@@ -1676,7 +1740,7 @@ export const providerInstanceConfigEnabledFlag = (config: unknown): boolean | un
 
 // Must match each driver's enabled decoding default.
 const DEFAULT_DISABLED_PROVIDER_DRIVERS: ReadonlySet<ProviderDriverKind> = new Set(
-  ["cursor", "grok", "fx", "kiro", "muse", "pi", "antigravity"].map((driver) =>
+  ["cursor", "grok", "fx", "kiro", "muse", "pi", "antigravity", "amazonErgo"].map((driver) =>
     ProviderDriverKind.make(driver),
   ),
 );
