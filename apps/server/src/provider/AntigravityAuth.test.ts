@@ -1,5 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Layer from "effect/Layer";
 import { assert, it } from "@effect/vitest";
 import { ProviderInstanceId, ProviderSetupError, type ProviderAuthState } from "@t3tools/contracts";
@@ -27,6 +28,14 @@ const otherOwner = "t3-auth-session-other";
 const authorizationUrl =
   "https://accounts.google.com/o/oauth2/v2/auth?response_type=code&redirect_uri=http%3A%2F%2F127.0.0.1%3A51234%2F&state=test-state";
 const callbackUrl = "http://127.0.0.1:51234/?state=test-state&code=test-code";
+const loginUrl =
+  "https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=login-state";
+
+const browserRefusal = new AcpErrors.AcpRequestError({
+  code: -32603,
+  errorMessage:
+    "No browser is available here (no graphical display is available to open a browser).",
+});
 
 const initialized = {
   protocolVersion: 1,
@@ -60,8 +69,12 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
     readonly supportsLogout?: boolean;
     readonly beforeInitialize?: Effect.Effect<void>;
     readonly forwardCallback?: Effect.Effect<void, ProviderSetupError>;
+    readonly browserRefused?: boolean;
+    readonly codeLogin?: boolean;
   } = {},
 ) {
+  const loginCodes: string[] = [];
+  const loginCode = yield* Deferred.make<void>();
   const authenticated = yield* Deferred.make<void, AcpErrors.AcpError>();
   const discovered = yield* Deferred.make<void, AcpErrors.AcpError>();
   const closed = yield* Deferred.make<void>();
@@ -101,6 +114,7 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
               yield* initialize;
               events.push("authenticate");
               yield* Deferred.succeed(authenticateCalled, undefined);
+              if (options.browserRefused && loginCodes.length === 0) return yield* browserRefusal;
               if (options.interactive !== false && input.onAuthorizationUrl) {
                 for (const url of options.authorizationUrls ?? [authorizationUrl]) {
                   yield* input.onAuthorizationUrl(url);
@@ -132,6 +146,21 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
       Effect.sync(() => {
         forwarded += 1;
       }),
+    codeLogin: ({ onAuthorizationUrl }) =>
+      Effect.gen(function* () {
+        if (!options.codeLogin) return undefined;
+        events.push("login-open");
+        yield* Effect.addFinalizer(() => Effect.sync(() => events.push("login-close")));
+        yield* onAuthorizationUrl(loginUrl);
+        return {
+          submit: (response: string) =>
+            Effect.sync(() => loginCodes.push(response)).pipe(
+              Effect.andThen(Deferred.succeed(loginCode, undefined)),
+              Effect.asVoid,
+            ),
+          completed: Deferred.await(loginCode),
+        };
+      }),
   });
   return {
     auth,
@@ -142,6 +171,7 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
     events,
     catalog: () => catalog,
     forwarded: () => forwarded,
+    loginCodes,
     receiveAuthorizationUrl: (url: string) =>
       Effect.suspend(() =>
         receiveAuthorizationUrl
@@ -154,7 +184,7 @@ const makeHarness = Effect.fn("makeAuthTestHarness")(function* (
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth", (it) => {
   it.effect("accepts a delayed duplicate after callback completion starts", () =>
     Effect.gen(function* () {
-      const harness = yield* makeHarness();
+      const harness = yield* makeHarness({ codeLogin: true });
       const state = yield* harness.auth.controller.start(owner);
       yield* phase(harness.auth, "waiting");
       yield* harness.auth.controller.complete(owner, {
@@ -167,6 +197,65 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("AntigravityAuth"
       yield* Deferred.succeed(harness.authenticated, undefined);
       yield* Deferred.succeed(harness.discovered, undefined);
       yield* phase(harness.auth, "succeeded");
+      assert.notInclude(harness.events, "login-open");
+    }),
+  );
+
+  it.effect(
+    "falls back to code login when the runtime refuses a browser, then authenticates a fresh process",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({ browserRefused: true, codeLogin: true });
+        const state = yield* harness.auth.controller.start(owner);
+        const waiting = yield* phase(harness.auth, "waiting");
+        assert.equal(waiting.authorizationUrl, loginUrl);
+        assert.equal(waiting.interaction?.type, "credentials");
+        const respond = (code: string) =>
+          harness.auth.controller.respond!(owner, {
+            instanceId,
+            flowId: state.flowId!,
+            interactionId: state.flowId!,
+            response: { type: "credentials", values: { code } },
+          });
+        for (const invalid of [callbackUrl, "two words", ""]) {
+          assert.isTrue(Exit.isFailure(yield* respond(invalid).pipe(Effect.exit)), invalid);
+        }
+        assert.equal((yield* respond("4/0Ab-code")).phase, "verifying");
+        assert.deepEqual(harness.loginCodes, ["4/0Ab-code"]);
+
+        yield* Deferred.succeed(harness.authenticated, undefined);
+        yield* Deferred.succeed(harness.discovered, undefined);
+        yield* phase(harness.auth, "succeeded");
+        assert.deepEqual(harness.events, [
+          "process-open",
+          "initialize",
+          "authenticate",
+          "process-close",
+          "login-open",
+          "login-close",
+          "process-open",
+          "initialize",
+          "authenticate",
+          "session-new",
+          "catalog-published",
+          "process-close",
+        ]);
+      }),
+  );
+
+  it.effect("names the machine when the runtime refuses a browser and has no code login", () =>
+    Effect.gen(function* () {
+      for (const [hostname, machine] of [
+        ["build-box", "build-box"],
+        ["localhost", "the machine running this Mem server"],
+      ] as const) {
+        const harness = yield* makeHarness({ browserRefused: true }).pipe(
+          Effect.provideService(HostProcess.Hostname, hostname),
+        );
+        yield* harness.auth.controller.start(owner);
+        const failed = yield* phase(harness.auth, "failed");
+        assert.include(failed.message, `cannot open a browser on ${machine},`);
+      }
     }),
   );
 

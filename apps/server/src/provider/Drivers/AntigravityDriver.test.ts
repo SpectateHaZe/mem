@@ -12,6 +12,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import * as Path from "effect/Path";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -221,6 +223,7 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       { name: "GEMINI_HOME", value: "/must-not-be-used" },
       { name: "ANTIGRAVITY_HARNESS_PATH", value: "/must-not-be-used" },
       { name: "BROWSER", value: "must-not-run" },
+      { name: "DISPLAY", value: ":must-not-reach-login" },
     ].map((variable) => ({ ...variable, sensitive: false })),
   }).pipe(
     Effect.provide(layerInstallation),
@@ -459,6 +462,71 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         expect(h.releases).toEqual([h.first.version, h.signedOut.version]);
         yield* h.assertClosed;
       }).pipe(Effect.scoped),
+  );
+
+  it.effect.skipIf(windowsHost)("signs in with the CLI's code login when it has no browser", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const runtime = yield* h.makeExecutable("runtime headless");
+      const mockAgent = `${runtime.executablePath}.agent`;
+      yield* h.fs.rename(runtime.executablePath, mockAgent);
+      const signedIn = `${mockAgent}.signed-in`;
+      const loginUrl =
+        "https://accounts.google.com/o/oauth2/auth?response_type=code&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&state=login-state";
+      const refusingAgent = [
+        'require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {',
+        "const { id, method } = JSON.parse(line);",
+        "if (id === undefined) return;",
+        'const reply = method === "initialize"',
+        '? { result: { protocolVersion: 1, authMethods: [{ id: "oauth-personal", name: "Google" }], agentCapabilities: {} } }',
+        ': { error: { code: -32603, message: "No browser is available here (no display)." } };',
+        'console.log(JSON.stringify({ jsonrpc: "2.0", id, ...reply }));',
+        "});",
+      ].join(" ");
+      yield* h.fs.writeFileString(
+        runtime.executablePath,
+        [
+          "#!/bin/sh",
+          'if [ "$2" = "--login" ]; then',
+          '  [ -z "$DISPLAY$WAYLAND_DISPLAY" ] || exit 1',
+          `  printf '  %s\\n' ${shellQuote(loginUrl)}`,
+          "  read -r code",
+          `  printf %s "$code" > ${shellQuote(signedIn)}`,
+          "  exit 0",
+          "fi",
+          `[ -f ${shellQuote(signedIn)} ] && exec ${shellQuote(mockAgent)} "$@"`,
+          `exec ${shellQuote(process.execPath)} -e ${shellQuote(refusingAgent)}`,
+          "",
+        ].join("\n"),
+      );
+      yield* h.fs.chmod(runtime.executablePath, 0o755);
+      h.controls.selected = { ...runtime, harnessPath: null };
+
+      const auth = h.instance.auth!;
+      const reached = (phase: string) =>
+        auth.subscribe("owner").pipe(
+          Stream.filter((state) => state.phase === phase || state.phase === "failed"),
+          Stream.runHead,
+          Effect.map(Option.getOrThrow),
+        );
+      const flow = yield* auth.start("owner");
+      const waiting = yield* reached("waiting");
+      expect(waiting).toMatchObject({ phase: "waiting", authorizationUrl: loginUrl });
+      yield* auth.respond!("owner", {
+        instanceId: h.instance.instanceId,
+        flowId: flow.flowId!,
+        interactionId: flow.flowId!,
+        response: { type: "credentials", values: { code: "4/fixture-code" } },
+      });
+      expect((yield* reached("succeeded")).phase).toBe("succeeded");
+      expect(yield* h.fs.readFileString(signedIn)).toBe("4/fixture-code");
+      expect(
+        h.launches
+          .filter((launch) => launch.command === runtime.executablePath)
+          .map((launch) => launch.args),
+      ).toEqual([["acp"], ["acp", "--login"], ["acp"]]);
+      yield* h.assertClosed;
+    }).pipe(Effect.scoped),
   );
 
   it.effect.skipIf(windowsHost)("keeps the previous catalog when executable resolution fails", () =>
