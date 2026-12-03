@@ -59,6 +59,21 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
     );
   });
 
+  it.effect.each(["", "~/.claude-work"])(
+    "runs Claude with a PATH discovered after startup (homePath %j)",
+    (homePath) =>
+      Effect.gen(function* () {
+        const host: NodeJS.ProcessEnv = { PATH: "/usr/bin" };
+        const environment = yield* makeClaudeEnvironment(
+          { homePath },
+          yield* mergeClaudeProcessEnvironment({ homePath }, undefined, host),
+        );
+        host.PATH = "/Users/ada/.local/bin:/usr/bin";
+
+        expect({ ...environment }.PATH).toBe("/Users/ada/.local/bin:/usr/bin");
+      }),
+  );
+
   it.effect(
     "drops the launching Claude session and Electron's run-as-Node flag, and labels processes t3-code unless overridden",
     () =>

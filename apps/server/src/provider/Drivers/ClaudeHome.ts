@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
+import { followPath } from "@t3tools/shared/shell";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { readClaudeSettingsEnv } from "./ClaudeSkills.ts";
@@ -38,11 +39,14 @@ export const makeClaudeEnvironment = Effect.fn("makeClaudeEnvironment")(function
   const homePath = config.homePath.trim();
   if (homePath.length === 0) return resolvedBaseEnv;
   const resolvedHomePath = yield* resolveClaudeHomePath(config);
-  return {
-    ...resolvedBaseEnv,
-    // Changing HOME hides macOS Keychain credentials; use CLAUDE_CONFIG_DIR to keep login access.
-    CLAUDE_CONFIG_DIR: resolvedHomePath,
-  };
+  return followPath(
+    {
+      ...resolvedBaseEnv,
+      // Changing HOME hides macOS Keychain credentials; use CLAUDE_CONFIG_DIR to keep login access.
+      CLAUDE_CONFIG_DIR: resolvedHomePath,
+    },
+    resolvedBaseEnv,
+  );
 });
 
 // A Claude Code session that launched T3 exports these. A claude spawned with them acts as part of
@@ -71,10 +75,10 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
   instanceEnvironment: ProviderInstanceEnvironment | undefined,
   hostEnvironment: NodeJS.ProcessEnv,
 ) {
-  const baseEnvironment: NodeJS.ProcessEnv = {
-    ...hostEnvironment,
-    CLAUDE_CODE_ENTRYPOINT: "t3-code",
-  };
+  const baseEnvironment = followPath(
+    { ...hostEnvironment, CLAUDE_CODE_ENTRYPOINT: "t3-code" },
+    hostEnvironment,
+  );
   for (const name of CLAUDE_HOST_SESSION_VARIABLES) delete baseEnvironment[name];
   // The desktop runs the server as Node through Electron. Commands Claude runs inherit its env, so
   // an Electron app they start (Mem itself, VS Code) would run as Node and exit.
@@ -83,7 +87,7 @@ export const mergeClaudeProcessEnvironment = Effect.fn("mergeClaudeProcessEnviro
   const settingsEntrypoint = (yield* readClaudeSettingsEnv(config, undefined, environment))
     .CLAUDE_CODE_ENTRYPOINT;
   return settingsEntrypoint
-    ? { ...environment, CLAUDE_CODE_ENTRYPOINT: settingsEntrypoint }
+    ? followPath({ ...environment, CLAUDE_CODE_ENTRYPOINT: settingsEntrypoint }, environment)
     : environment;
 });
 
@@ -125,10 +129,11 @@ export const makeClaudeCapabilitiesCacheKey = Effect.fn("makeClaudeCapabilitiesC
 export const claudeSignedOutMessage = (input: {
   readonly configDir: string | undefined;
   readonly cwd: string;
+  readonly machine: string;
 }): string => {
   const configuration =
     input.configDir !== undefined
       ? ` from ${quotePath(input.cwd)}, with CLAUDE_CONFIG_DIR set to ${quotePath(input.configDir)}`
       : "";
-  return `Claude could not authenticate. For subscription login, run \`claude auth login\` on this environment's machine${configuration}, then start a new thread. For API-key authentication, check this instance's configured credentials.`;
+  return `Claude could not authenticate. For subscription login, run \`claude auth login\` on ${input.machine}${configuration}, then start a new thread. For API-key authentication, check this instance's configured credentials.`;
 };

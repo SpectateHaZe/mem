@@ -4,6 +4,7 @@ import { it } from "@effect/vitest";
 import * as NodeTls from "node:tls";
 import * as NodeCrypto from "node:crypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { knownPosixCliDirs } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
 import * as FileSystem from "effect/FileSystem";
@@ -144,6 +145,11 @@ NodeAssert.deepEqual(fingerprints(NodeTls.getCACertificates("default")), expecte
         fingerprints([baseline, replacement]),
       );
 
+      environment.HOME = "/Users/ada";
+      yield* applySnapshot({ ...message, environment: { PATH: "/desktop/bin" } });
+      expect(environment.PATH?.split(":")[0]).toBe("/desktop/bin");
+      expect(environment.PATH?.split(":")).toContain("/Users/ada/.local/bin");
+
       yield* applySnapshot({ ...message, environment: { NODE_EXTRA_CA_CERTS: null } });
       expect(fingerprints(NodeTls.getCACertificates("default"))).toEqual(fingerprints([baseline]));
       expect(environment.NODE_EXTRA_CA_CERTS).toBeUndefined();
@@ -182,7 +188,7 @@ NodeAssert.deepEqual(fingerprints(NodeTls.getCACertificates("default")), expecte
           environment: { PATH: "/fresh/bin", JAVA_HOME: null },
         });
         expect(environment).toEqual({
-          PATH: applied ? "/fresh/bin" : "/old/bin",
+          PATH: applied ? ["/fresh/bin", ...knownPosixCliDirs("darwin", "")].join(":") : "/old/bin",
           ...(applied ? {} : { JAVA_HOME: "/old/java" }),
           UNRELATED: "keep",
           ...(pending ? { T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1" } : {}),

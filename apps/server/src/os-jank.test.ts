@@ -1,7 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it as effectIt } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { CommandAvailability, WindowsShellEnvironment } from "@t3tools/shared/shell";
+import {
+  CommandAvailability,
+  knownPosixCliDirs,
+  WindowsShellEnvironment,
+} from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Observe the existing synchronous shell probe without launching the user's login shell.
 import * as NodeChildProcess from "node:child_process";
@@ -58,10 +62,40 @@ effectIt.effect("hydrates PATH when the desktop handoff is absent", () =>
         );
 
         assert.equal(probe.mock.calls.length, 1);
-        assert.equal(env.PATH, "/opt/tools/bin:/usr/bin");
+        assert.equal(
+          env.PATH,
+          ["/opt/tools/bin", "/usr/bin", ...knownPosixCliDirs("linux", env.HOME ?? "")].join(":"),
+        );
       }),
     (probe) => Effect.sync(() => probe.mockRestore()),
   ),
+);
+
+effectIt.effect.each([undefined, true])(
+  "finds standard CLI folders when PATH probes fail (desktop handoff %s)",
+  (shellEnvironmentPrepared) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() =>
+        vi.spyOn(NodeChildProcess, "execFileSync").mockImplementation(() => {
+          throw new Error("probe failed");
+        }),
+      ),
+      () =>
+        Effect.gen(function* () {
+          const env: NodeJS.ProcessEnv = { HOME: "/Users/ada", PATH: "/usr/bin" };
+
+          yield* fixPath({ shellEnvironmentPrepared }).pipe(
+            Effect.provideService(HostProcess.Platform, "darwin"),
+            Effect.provideService(HostProcess.Environment, env),
+            Effect.provide(NodeServices.layer),
+          );
+
+          assert.equal(env.PATH?.split(":")[0], "/usr/bin");
+          assert.include(env.PATH?.split(":") ?? [], "/Users/ada/.local/bin");
+          assert.include(env.PATH?.split(":") ?? [], "/opt/homebrew/bin");
+        }),
+      (probe) => Effect.sync(() => probe.mockRestore()),
+    ),
 );
 
 effectIt.effect("keeps mise's PATH record with the login shell PATH", () =>

@@ -604,6 +604,34 @@ describe.skipIf(HostProcess.Platform.defaultValue() === "win32")("Claude CLI pro
     }).pipe(Effect.provide(realQueryRunner)),
   );
 
+  it.effect.each(["claude-not-installed", "/nowhere/claude-not-installed"])(
+    "says the CLI is missing, on which machine, and what to do (%s)",
+    (cli) =>
+      Effect.gen(function* () {
+        const session = yield* openFakeCli(cli);
+        const error = yield* Stream.runDrain(session.messages).pipe(Effect.flip);
+        const { message } = makeProviderFailure({ cause: error, class: "transport_error" });
+        assert.include(message, "Claude");
+        assert.include(message, "not installed on specs-MacBook-Air");
+        assert.include(message, "Settings → Providers");
+      }).pipe(
+        Effect.provide(realQueryRunner),
+        Effect.provideService(HostProcess.Hostname, "specs-MacBook-Air.local"),
+      ),
+  );
+
+  it.effect("does not call a running CLI's own exit 127 a missing install", () =>
+    Effect.gen(function* () {
+      const cli = fakeClaudeCli("exit 127");
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => NodeFS.rmSync(NodePath.dirname(cli), { recursive: true, force: true })),
+      );
+      const session = yield* openFakeCli(cli);
+      const error = yield* Stream.runDrain(session.messages).pipe(Effect.flip);
+      assert.notInclude(makeProviderFailure({ cause: error }).message, "not installed");
+    }).pipe(Effect.provide(realQueryRunner)),
+  );
+
   // Startup stderr can carry paths, tokens, or settings, so only the known
   // refusal reaches the failure the client shows.
   it.effect("keeps other startup stderr out of the turn failure", () =>

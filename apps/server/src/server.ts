@@ -609,6 +609,11 @@ const layerProviderInstallationRefresh = Layer.effectDiscard(
     const providers = yield* ProviderRegistry.ProviderRegistry;
     // Google ships new models with new CLI releases, so learn about one without waiting for a click.
     yield* antigravity.checkForUpdate.pipe(Effect.forkScoped);
+    const desktop = yield* DesktopTelemetryReceiver.DesktopTelemetryReceiver;
+    yield* desktop.shellPathChanges.pipe(
+      Stream.runForEach(() => providers.refresh().pipe(Effect.ignoreCause({ log: true }))),
+      Effect.forkScoped,
+    );
     yield* Stream.merge(
       antigravity.changes.pipe(
         Stream.changesWith((a, b) => a.installedVersion === b.installedVersion),
@@ -633,7 +638,7 @@ const layerProviderInstallationRefresh = Layer.effectDiscard(
       Effect.forkScoped,
     );
   }),
-);
+).pipe(Layer.provide(layerDesktopTelemetryReceiver));
 
 // The desktop app and the background service start the server again after it exits.
 const layerServerRestart = Layer.effect(

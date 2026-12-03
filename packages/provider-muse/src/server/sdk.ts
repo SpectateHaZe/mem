@@ -11,7 +11,7 @@ import {
 } from "@muse-code/sdk";
 import type { RuntimeMode } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import { followPath, SpawnExecutableResolution } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -65,14 +65,17 @@ export interface MuseSdkHostOptions {
 export function makeMuseEnvironment(
   environment: NodeJS.ProcessEnv = process.env,
 ): NodeJS.ProcessEnv {
-  return {
-    ...Object.fromEntries(
-      Object.keys(environment)
-        .filter((key) => key.toUpperCase() !== "META_API_KEY")
-        .map((key) => [key, environment[key]]),
-    ),
-    MUSE_NO_AUTO_UPDATE: "1",
-  };
+  return followPath(
+    {
+      ...Object.fromEntries(
+        Object.keys(environment)
+          .filter((key) => key.toUpperCase() !== "META_API_KEY")
+          .map((key) => [key, environment[key]]),
+      ),
+      MUSE_NO_AUTO_UPDATE: "1",
+    },
+    environment,
+  );
 }
 
 export function museVerbatimPath(path: string): string {

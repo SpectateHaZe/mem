@@ -4,6 +4,7 @@ import {
   ThreadId,
   OrchestratorMcpFailure,
   ProjectId,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
@@ -23,6 +24,11 @@ import * as Repositories from "../../../sourceControl/SourceControlRepositorySer
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import {
+  machineName,
+  mayHaveRecovered,
+  unusableProviderMessage,
+} from "../../../provider/providerReadiness.ts";
 import * as DateTime from "effect/DateTime";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -217,12 +223,29 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               )
             : runtimeMode;
         if (!replaying) {
-          const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+          const registry = yield* ProviderRegistry.ProviderRegistry;
+          const isTarget = (provider: ServerProvider) =>
+            provider.instanceId === modelSelection.instanceId;
+          let providers = yield* registry.getProviders;
+          if (input.message !== undefined || attachments.length > 0) {
+            if (providers.filter(isTarget).some(mayHaveRecovered)) {
+              providers = yield* registry.refreshInstance(modelSelection.instanceId);
+            }
+            const target = providers.find(isTarget);
+            const unusable =
+              target === undefined
+                ? undefined
+                : unusableProviderMessage(target, yield* machineName);
+            if (unusable !== undefined) {
+              return yield* new OrchestratorMcpFailure({
+                code: "provider_unavailable",
+                message: `Nothing was launched. ${unusable}`,
+              });
+            }
+          }
           startedRuntimeMode = yield* resolveRuntimeMode(startedRuntimeMode, input.runtimeMode, {
             modelSelection,
-            supportedRuntimeModes: providers.find(
-              (provider) => provider.instanceId === modelSelection.instanceId,
-            )?.supportedRuntimeModes,
+            supportedRuntimeModes: providers.find(isTarget)?.supportedRuntimeModes,
           });
         }
         const result = yield* ThreadMessageIntake.launchThread({

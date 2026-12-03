@@ -1,5 +1,6 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
+  appendKnownCliDirs,
   listLoginShellCandidates,
   mergePathEntries,
   readEnvironmentFromLoginShell,
@@ -98,14 +99,16 @@ export const fixPath = Effect.fn("fixPath")(function* (options?: {
       }),
     ),
   );
-  if (options?.shellEnvironmentPrepared === true) return;
-  yield* Effect.sync(() => hydratePosixPath(env, platform)).pipe(
-    Effect.catchDefect((defect) =>
-      Effect.sync(() => {
-        logPathHydrationWarning("Failed to hydrate PATH from the user environment.", defect);
-      }),
-    ),
-  );
+  if (options?.shellEnvironmentPrepared !== true) {
+    yield* Effect.sync(() => hydratePosixPath(env, platform)).pipe(
+      Effect.catchDefect((defect) =>
+        Effect.sync(() => {
+          logPathHydrationWarning("Failed to hydrate PATH from the user environment.", defect);
+        }),
+      ),
+    );
+  }
+  appendKnownCliDirs(env, platform);
 });
 
 export const expandHomePath = Effect.fn(function* (input: string) {

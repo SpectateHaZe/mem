@@ -35,6 +35,11 @@ import { readComputeTargets, withSenderDevice } from "../peer/computeTargets.ts"
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import {
+  machineName,
+  mayHaveRecovered,
+  unusableProviderMessage,
+} from "../provider/providerReadiness.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
@@ -172,6 +177,19 @@ export const layer: Layer.Layer<
       ProviderInstanceRegistry.ProviderInstanceRegistry,
     );
     const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
+
+    // The session error only says its process failed; a fresh probe says why.
+    const describeUnusableProvider = Effect.fn("ProviderTurnStartService.describeUnusableProvider")(
+      function* (instanceId: OrchestrationV2Run["providerInstanceId"]) {
+        if (Option.isNone(providerInstances)) return undefined;
+        const instance = yield* providerInstances.value.getInstance(instanceId);
+        if (instance === undefined) return undefined;
+        const known = yield* instance.snapshot.getSnapshot;
+        const provider = mayHaveRecovered(known) ? yield* instance.snapshot.refresh : known;
+        return unusableProviderMessage(provider, yield* machineName);
+      },
+      Effect.catchCause(() => Effect.undefined),
+    );
 
     const resolveRecreateBase = Effect.fn("ProviderTurnStartService.resolveRecreateBase")(
       function* (cwd: string) {
@@ -823,10 +841,12 @@ export const layer: Layer.Layer<
           isProviderAdapterOpenSessionError(failure.cause) &&
           failure.cause.requiresSignIn === true;
         if (input.willRetry === true && !requiresSignIn) return yield* failure;
+        const unusable = yield* describeUnusableProvider(run.providerInstanceId);
         yield* settleStartFailure({
           signal: "provider-session-open-failure",
           title: "Provider session failed to open",
           error: sessionResult.failure,
+          ...(unusable === undefined ? {} : { message: unusable }),
         });
         return;
       }

@@ -42,6 +42,25 @@ describe("mergeProviderInstanceEnvironment", () => {
     ),
   );
 
+  it.effect("follows a PATH discovered later, unless the instance sets its own", () =>
+    Effect.gen(function* () {
+      const baseEnv: NodeJS.ProcessEnv = { PATH: "/usr/bin" };
+      const custom = { name: "CUSTOM_VALUE", value: "1", sensitive: false };
+      const inherited = yield* mergeProviderInstanceEnvironment([custom], baseEnv);
+      const pinned = yield* mergeProviderInstanceEnvironment(
+        [{ name: "PATH", value: "/pinned/bin", sensitive: false }],
+        baseEnv,
+      );
+      baseEnv.PATH = "/discovered/bin:/usr/bin";
+
+      expect({ ...inherited }).toEqual({
+        PATH: "/discovered/bin:/usr/bin",
+        CUSTOM_VALUE: "1",
+      });
+      expect(pinned.PATH).toBe("/pinned/bin");
+    }),
+  );
+
   it.effect("leaves inherited provider homes unchanged", () =>
     Effect.gen(function* () {
       const baseEnv = { CODEX_HOME: "~/.codex", CLAUDE_CONFIG_DIR: "~\\.claude" };

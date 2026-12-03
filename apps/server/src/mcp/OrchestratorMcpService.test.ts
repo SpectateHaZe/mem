@@ -1767,6 +1767,16 @@ describe("OrchestratorMcpService provider resolution", () => {
           }),
           Layer.mock(ProviderRegistry.ProviderRegistry)({
             getProviders: Effect.sync(() => providers),
+            // A fresh probe finds every CLI installed since the last one.
+            refreshInstance: (instanceId) =>
+              Effect.sync(
+                () =>
+                  (providers = providers.map((provider) =>
+                    provider.instanceId === instanceId
+                      ? { ...provider, installed: true }
+                      : provider,
+                  )),
+              ),
           }),
           adapterRegistryLayer([
             codexInstanceId,
@@ -1808,7 +1818,14 @@ describe("OrchestratorMcpService provider resolution", () => {
               },
             ],
           }));
+          providers = providers.map((provider) =>
+            provider.instanceId === codexInstanceId ? { ...provider, installed: false } : provider,
+          );
           const refreshed = yield* service.capabilities(scope);
+          assert.isTrue(
+            refreshed.providers.find((entry) => entry.providerInstanceId === codexInstanceId)
+              ?.canRunChildTask,
+          );
           for (const provider of providers) {
             assert.deepEqual(
               refreshed.providers

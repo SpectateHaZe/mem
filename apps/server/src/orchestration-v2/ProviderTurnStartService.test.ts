@@ -18,6 +18,7 @@ import {
   ProviderSetupError,
   RunAttemptId,
   RunId,
+  type ServerProvider,
   ThreadId,
   ProjectId,
   type OrchestrationV2ThreadProjection,
@@ -26,6 +27,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
@@ -51,6 +53,7 @@ import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderTurnStart from "./ProviderTurnStartService.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
@@ -280,6 +283,8 @@ function makeLocalCommandHarness(input: {
   readonly previousMessages?: ReadonlyArray<string>;
   readonly logoutFailure?: string;
   readonly openFailure?: unknown;
+  /** What a fresh probe of the run's provider finds. */
+  readonly refreshedProvider?: Partial<ServerProvider>;
   readonly ensureThreadFailure?: unknown;
   readonly historyReadFailureAfterFallback?: unknown;
   readonly resumeFailure?: ProviderAdapter.ProviderAdapterV2Error;
@@ -943,6 +948,19 @@ function makeLocalCommandHarness(input: {
             }),
         }),
         IdAllocator.layer,
+        ...(input.refreshedProvider === undefined
+          ? []
+          : [
+              Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+                getInstance: () =>
+                  Effect.succeed({
+                    snapshot: {
+                      getSnapshot: Effect.succeed({ enabled: true, installed: false, auth: {} }),
+                      refresh: Effect.succeed(input.refreshedProvider),
+                    },
+                  } as never),
+              }),
+            ]),
         layerWorktreeLocation(input.worktreesDir),
         input.fileSystem === undefined
           ? FileSystem.layerNoop({ exists: () => Effect.succeed(true) })
@@ -1658,6 +1676,40 @@ effectIt.effect("terminalizes a starting run when its provider session cannot op
       },
     ]);
   }),
+);
+
+effectIt.effect.each([
+  {
+    found: { installed: false, auth: { status: "unknown" } },
+    expected: "Codex is not installed on specs-MacBook-Air",
+  },
+  {
+    found: { installed: true, auth: { status: "unauthenticated" } },
+    expected: "Codex is signed out on specs-MacBook-Air",
+  },
+  {
+    found: { installed: true, auth: { status: "authenticated" } },
+    expected: "provider session rejected",
+  },
+] as const)("names the machine and next step: $expected", ({ found, expected }) =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue",
+      openFailure: new Error("provider session rejected"),
+      refreshedProvider: {
+        driver: ProviderDriverKind.make("codex"),
+        displayName: "Codex",
+        enabled: true,
+        ...found,
+      },
+    });
+
+    yield* harness.start;
+
+    expect(harness.projection().turnItems).toMatchObject([
+      { failure: { message: expect.stringContaining(expected) } },
+    ]);
+  }).pipe(Effect.provideService(HostProcess.Hostname, "specs-MacBook-Air.local")),
 );
 
 effectIt.effect("leaves the run starting when a session-open failure will be retried", () =>

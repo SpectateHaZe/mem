@@ -1,3 +1,4 @@
+import { followPath } from "@t3tools/shared/shell";
 import { ProviderDriverKind, settingsSecretLiteral } from "@t3tools/contracts";
 import { OpenCodeSettings } from "../settings.ts";
 import * as Digest from "effect/crypto/Digest";
@@ -242,7 +243,7 @@ export const OpenCodeDriver: ProviderDriver<
             "opencode-go",
           );
     const processEnv = storedGoKey
-      ? { ...mergedEnvironment, OPENCODE_API_KEY: storedGoKey }
+      ? followPath({ ...mergedEnvironment, OPENCODE_API_KEY: storedGoKey }, mergedEnvironment)
       : mergedEnvironment;
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER_KIND,

@@ -140,6 +140,54 @@ export function readUserLoginShell(): string | undefined {
   }
 }
 
+/** Where installers put CLIs on macOS and Linux, for when no shell reports the user's PATH. */
+export function knownPosixCliDirs(platform: NodeJS.Platform, home: string): ReadonlyArray<string> {
+  return [
+    ...(home
+      ? [
+          `${home}/.local/bin`,
+          `${home}/.npm-global/bin`,
+          `${home}/.bun/bin`,
+          `${home}/.volta/bin`,
+          platform === "darwin" ? `${home}/Library/pnpm` : `${home}/.local/share/pnpm`,
+        ]
+      : []),
+    ...(platform === "darwin" ? ["/opt/homebrew/bin"] : []),
+    "/usr/local/bin",
+  ];
+}
+
+/**
+ * Adds them last, existing or not, so a CLI installed later is found without a restart. Server
+ * only: Desktop reads its own PATH as what a new terminal gets.
+ */
+export function appendKnownCliDirs(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): void {
+  if (platform !== "darwin" && platform !== "linux") return;
+  const directories = knownPosixCliDirs(platform, env.HOME?.trim() ?? "");
+  env.PATH = mergePathEntries(env.PATH, directories.join(POSIX_PATH_DELIMITER), platform);
+}
+
+/** Desktop replaces PATH after startup; a copied environment must not freeze the first one. */
+export function followPath(copy: NodeJS.ProcessEnv, source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  for (const key of Object.keys(source)) {
+    if (key.toUpperCase() !== "PATH") continue;
+    Object.defineProperty(copy, key, {
+      configurable: true,
+      enumerable: true,
+      get: () => source[key] ?? readEnvPath(source),
+      set: (value: string | undefined) => {
+        Object.defineProperty(copy, key, {
+          configurable: true,
+          enumerable: true,
+          writable: true,
+          value,
+        });
+      },
+    });
+  }
+  return copy;
+}
+
 export function listLoginShellCandidates(
   platform: NodeJS.Platform,
   shell: string | undefined,

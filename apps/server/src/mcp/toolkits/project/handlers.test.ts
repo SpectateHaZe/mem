@@ -1,3 +1,4 @@
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import { expect, it } from "@effect/vitest";
 import {
@@ -45,6 +46,8 @@ const clientLaunchHarness = (input: {
   readonly defaultRuntimeMode?: RuntimeMode;
   readonly fallbackModel?: ModelSelection;
   readonly providers?: readonly ServerProvider[];
+  /** What a fresh probe finds. */
+  readonly refreshedProviders?: readonly ServerProvider[];
   /** Where Settings saves a project's model; the legacy project field stays null. */
   readonly overrideModel?: ModelSelection;
   readonly launched: Array<ThreadLaunch.ThreadLaunchInput>;
@@ -66,6 +69,7 @@ const clientLaunchHarness = (input: {
   const layerDependencies = Layer.mergeAll(
     Layer.mock(ProviderRegistry.ProviderRegistry)({
       getProviders: Effect.succeed(input.providers ?? []),
+      refreshInstance: () => Effect.succeed(input.refreshedProviders ?? input.providers ?? []),
     }),
     ServerSettings.layerTest({
       fallbackModelSelection: input.fallbackModel ?? null,
@@ -330,6 +334,81 @@ it.effect("a launch steps an inherited mode down to the provider's, and refuses 
     const offered = yield* launchPi("approval-required");
     expect(offered.launched[0]?.runtimeMode).toBe("approval-required");
   }),
+);
+
+it.effect(
+  "a launch onto a missing or signed-out provider is refused unless a fresh probe finds it",
+  () =>
+    Effect.gen(function* () {
+      const claude = ProviderInstanceId.make("claudeAgent");
+      const ready: ServerProvider = {
+        instanceId: claude,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        displayName: "Claude",
+        enabled: true,
+        installed: true,
+        status: "ready",
+        version: "1.0.0",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-01-01T00:00:00Z",
+        models: [],
+        slashCommands: [],
+        skills: [],
+      };
+      const missing: ServerProvider = {
+        ...ready,
+        installed: false,
+        status: "error",
+        auth: { status: "unknown" },
+      };
+      const signedOut: ServerProvider = { ...ready, auth: { status: "unauthenticated" } };
+      const launch = Effect.fn("test.launch")(
+        function* (before: ServerProvider, after: ServerProvider, message: string | undefined) {
+          const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+          const { projectId, modelSelection, dependencies } = clientLaunchHarness({
+            runtimeModeCeiling: "auto",
+            launched,
+            providers: [before],
+            refreshedProviders: [after],
+          });
+          const toolkit = yield* ProjectToolkit.pipe(
+            Effect.provide(
+              McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+                Layer.provide(dependencies),
+              ),
+            ),
+          );
+          const result = yield* toolkit
+            .handle("t3_thread_launch", {
+              projectId,
+              title: "Fix",
+              modelSelection,
+              ...(message === undefined ? {} : { message }),
+            })
+            .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+          return { result: result.at(-1)?.result, launched: launched.length };
+        },
+        Effect.provideService(HostProcess.Hostname, "specs-MacBook-Air.local"),
+      );
+
+      expect(yield* launch(missing, missing, "Fix it")).toMatchObject({
+        result: {
+          code: "provider_unavailable",
+          message: expect.stringContaining("Claude is not installed on specs-MacBook-Air"),
+        },
+        launched: 0,
+      });
+      expect(yield* launch(signedOut, signedOut, "Fix it")).toMatchObject({
+        result: {
+          code: "provider_unavailable",
+          message: expect.stringContaining("Claude is signed out on specs-MacBook-Air"),
+        },
+        launched: 0,
+      });
+      expect((yield* launch(missing, ready, "Fix it")).launched).toBe(1);
+      // An idle thread starts no run, so nothing can fail yet.
+      expect((yield* launch(missing, missing, undefined)).launched).toBe(1);
+    }),
 );
 
 it.effect("a launch retried with the same clientRequestId replays the first one", () =>

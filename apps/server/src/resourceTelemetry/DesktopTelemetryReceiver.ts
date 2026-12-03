@@ -16,7 +16,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { applyShellEnvironment } from "@t3tools/shared/shell";
+import { appendKnownCliDirs, applyShellEnvironment } from "@t3tools/shared/shell";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -197,6 +197,8 @@ export class DesktopTelemetryReceiver extends Context.Service<
     readonly cancelDesktopUpdate: (
       requestId: string,
     ) => Effect.Effect<void, DesktopTelemetryControlError>;
+    /** Desktop replaced PATH, so commands may resolve differently; a late subscriber still hears. */
+    readonly shellPathChanges: Stream.Stream<void>;
     readonly desktopUpdates: Effect.Effect<
       {
         readonly latest: Option.Option<DesktopUpdateStatusReport>;
@@ -238,6 +240,7 @@ export function makeApplyDesktopShellEnvironmentSnapshot(
       });
     }
     applyShellEnvironment(environment, message.environment, platform);
+    appendKnownCliDirs(environment, platform);
     if (message.environment.NODE_EXTRA_CA_CERTS !== undefined) {
       yield* Effect.gen(function* () {
         const certificates = baseCertificates;
@@ -416,6 +419,7 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
       DEFAULT_HOST_POWER_IDLE_INTERVAL_MS,
     ),
   );
+  const shellPathChanges = yield* PubSub.sliding<void>({ capacity: 1, replay: 1 });
   const changes = yield* PubSub.sliding<DesktopHostTelemetrySnapshot>(8);
   const healthChanges = yield* PubSub.sliding<DesktopTelemetryReceiverHealth>(4);
   const latestUpdateReport = yield* Ref.make(Option.none<DesktopUpdateStatusReport>());
@@ -597,7 +601,23 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
         }
 
         if (message.type === "shellEnvironment") {
-          return recordContact.pipe(Effect.andThen(applyShellSnapshot(message)));
+          return recordContact.pipe(
+            Effect.andThen(
+              Effect.suspend(() => {
+                const before = environment.PATH;
+                return applyShellSnapshot(message).pipe(
+                  Effect.andThen(
+                    Effect.suspend(() =>
+                      environment.PATH === before
+                        ? Effect.void
+                        : PubSub.publish(shellPathChanges, undefined),
+                    ),
+                  ),
+                );
+              }),
+            ),
+            Effect.asVoid,
+          );
         }
 
         if (message.type === "desktopUpdateStatus") {
@@ -737,6 +757,7 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
         return sendControlMessage({ version: 1, type: "cancelDesktopUpdate", requestId });
       },
     ),
+    shellPathChanges: Stream.fromPubSub(shellPathChanges),
     desktopUpdates: Effect.gen(function* () {
       const subscription = yield* PubSub.subscribe(updateReportChanges);
       const initial = yield* Ref.get(latestUpdateReport);
@@ -796,6 +817,7 @@ export const layerTest = (
       cancelDesktopUpdate: Effect.fn("DesktopTelemetryReceiver.cancelDesktopUpdate")(function () {
         return Effect.void;
       }),
+      shellPathChanges: Stream.empty,
       desktopUpdates:
         overrides.desktopUpdates ??
         Effect.succeed({

@@ -162,6 +162,8 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import { snapshotMcpApp } from "../../mcpApps/McpAppSnapshot.ts";
+import { SpawnExecutableResolution } from "@t3tools/shared/shell";
+import { machineName, missingCliMessage } from "../../provider/providerReadiness.ts";
 import { resolveClaudeSdkExecutablePath } from "../../provider/Drivers/ClaudeExecutable.ts";
 import {
   planClaudeSkillDispatch,
@@ -603,6 +605,15 @@ export class ClaudeAgentSdkQueryRunnerError extends Schema.TaggedError<ClaudeAge
 ) {
   override get message(): string {
     return "Claude Agent SDK query failed.";
+  }
+}
+
+class ClaudeCodeMissingError extends Schema.TaggedError<ClaudeCodeMissingError>()(
+  "ClaudeCodeMissingError",
+  { machine: Schema.String, cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return missingCliMessage("Claude Code (`claude`)", this.machine);
   }
 }
 
@@ -1378,6 +1389,18 @@ export const layerQueryRunner: Layer.Layer<
                       );
                     }
                     const refusedRoot = !answered && stderrTail.includes(CLAUDE_ROOT_REFUSAL);
+                    const resolveExecutable = yield* SpawnExecutableResolution;
+                    if (
+                      !answered &&
+                      binaryPath !== undefined &&
+                      launch !== undefined &&
+                      resolveExecutable(binaryPath, platform, queryOptions.env) === undefined
+                    ) {
+                      return yield* queryRunnerError(
+                        new ClaudeCodeMissingError({ machine: yield* machineName, cause }),
+                        "fromAsyncIterable",
+                      );
+                    }
                     return yield* queryRunnerError(
                       refusedRoot ? new ClaudeCodeRootRefusalError({ cause }) : cause,
                       "fromAsyncIterable",
@@ -9190,6 +9213,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 context.authenticationFailureMessage = claudeSignedOutMessage({
                   configDir: adapterOptions.environment.CLAUDE_CONFIG_DIR,
                   cwd: path.resolve(context.input.runtimePolicy.cwd ?? "."),
+                  machine: yield* machineName,
                 });
               }
             }
